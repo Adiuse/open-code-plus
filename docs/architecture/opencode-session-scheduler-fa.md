@@ -1,6 +1,6 @@
 # معماری پیشنهادی OpenCode Session Scheduler
 
-**وضعیت:** مشخصات مورد تأیید برای طراحی و برنامه‌ریزی پیاده‌سازی؛ هنوز قابلیت اجرایی، رابط نصب‌شده یا آزمون زنده وجود ندارد.
+**وضعیت:** مشخصات معماری و پیاده‌سازی اولیهٔ Scheduler در همین PR؛ آزمون زنده در محیط کاربر و پذیرش کامل Sub2API Plus همچنان لازم است. راهنمای نصب: [Scheduler README](../../scheduler/README.md).
 
 **مخزن:** Adiuse/open-code-plus  
 **مبنای معماری:** README نسخه 0.3.1 و [PR #1 — Account/Project/Task Architecture](https://github.com/Adiuse/open-code-plus/pull/1). این سند مستقل است و بدون تغییر سند PR #1 یا کد فعلی ارائه می‌شود.
@@ -97,9 +97,9 @@ Existing OpenCode provider and tool permissions
 
 پیشنهاد اجرایی قابل بررسی: سرویس کاربری systemd روی لینوکس با restart policy و یک فرآیند فعال به ازای هر حساب؛ ترتیب راه‌اندازی و وابستگی به OpenCode باید تثبیت و تست شود. اگر UI بسته باشد، تا زمانی که سیستم، سرویس Scheduler و سرور OpenCode در دسترس باشند، زمان‌بندی اجرا می‌شود. هنگام خاموشی یا suspend سیستم، ارسال دقیق تضمین نمی‌شود.
 
-### ۴.۱ اتصال الزام‌آور به Sub2API Plus
+### ۴.۱ استقلال از Provider و پذیرش اتصال به Sub2API Plus
 
-مسیر عملیاتی نهایی این قابلیت باید با Gateway پروژهٔ [Sub2API Plus (Adiuse/sub2api-)](https://github.com/Adiuse/sub2api-) یکپارچه باشد. مرجع قرارداد Browser Agent Tool Calling: [PR #5 در مخزن Sub2API Plus](https://github.com/Adiuse/sub2api-/pull/5) و سند docs/OPENCODE_BROWSER_AGENT_TOOL_CALLING_FA.md. این وابستگی در حال توسعه و نیازمند آزمون زنده است؛ وجود سند به معنای آماده بودن Gateway یا اتصال عملیاتی نیست.
+هستهٔ Scheduler مستقل از Provider است و بدون Sub2API Plus هم قابل اجراست؛ نباید provider یا مدل Session را تغییر دهد. برای اکوسیستم هدف کاربر، آزمون پذیرش عملیاتی باید با Gateway پروژهٔ [Sub2API Plus (Adiuse/sub2api-)](https://github.com/Adiuse/sub2api-) یکپارچه باشد. مرجع قرارداد Browser Agent Tool Calling: [PR #5 در مخزن Sub2API Plus](https://github.com/Adiuse/sub2api-/pull/5) و سند docs/OPENCODE_BROWSER_AGENT_TOOL_CALLING_FA.md. این وابستگی در حال توسعه و نیازمند آزمون زنده است؛ وجود سند به معنای آماده بودن Gateway یا اتصال عملیاتی نیست.
 
 ~~~text
 OpenCode Session Scheduler (per account)
@@ -117,11 +117,11 @@ ChatGPT
 ~~~
 
 - Scheduler فقط پیام را به Session موجود از طریق API OpenCode می‌فرستد؛ خودش client مستقیم ChatGPT یا Browser Agent نیست و نیازی به نگهداری cookie یا OAuth حساب ChatGPT ندارد.
-- Provider آن Session باید برای مسیر Sub2API Plus و API key محدود به همان اکوسیستم پیکربندی و در صورت امکان با API معتبر بررسی شود. اگر مسیر/مالکیت قابل تأیید نیست یا Gateway در دسترس نیست، تحویل مسدود و گزارش شود؛ Scheduler نباید provider یا مدل را خودکار عوض کند.
+- در سناریوی پذیرش Sub2API Plus، Provider آن Session باید برای Gateway و API key محدود به همان اکوسیستم پیکربندی شود. Scheduler به مقصد معتبر OpenCode پیام می‌فرستد و Provider فعلی Session را تغییر نمی‌دهد؛ انتخاب یا پیکربندی Provider با کاربر و OpenCode است. برای سایر Providerهای مجاز نیز همین Scheduler بدون وابستگی به Gateway کار می‌کند.
 - مسیریابی حساب و اتصال به پروفایل مرورگر اختصاصی همان حساب مسئولیت Gateway است؛ اجرای ابزار، دریافت نتایج ابزار و مجوز اجرا همچنان مسئولیت OpenCode باقی می‌ماند.
 - خطاهای rate limit، authentication، browser binding، unavailable و timeout در صورت وجود از قرارداد واقعی Gateway/OpenCode استخراج، تفکیک و به وضعیت‌های Scheduler نگاشت شوند. تأیید تحویل پیام به OpenCode معادل موفقیت درخواست Gateway یا اجرای کار نیست.
 - هیچ اتصال مستقیم جایگزین به ChatGPT، تغییر حساب، fallback به OAuth یا عبور از سقف مصرف برای جبران اجرای زمان‌بندی‌شده مجاز نیست.
-- آزمون نهایی باید مسیر کامل Scheduler -> OpenCode -> Sub2API Plus -> Browser Agent -> ChatGPT را در حساب مشخص و Session واقعی اثبات کند، شامل بازگشت پاسخ و یک چرخه Tool Calling با ابزار واقعی OpenCode. بدون آمادگی PR پیاده‌سازی Gateway و آزمون زنده، پذیرش کامل اعلام نشود.
+- آزمون نهایی باید مسیر کامل Scheduler -> OpenCode -> Sub2API Plus -> Browser Agent -> ChatGPT را در حساب مشخص و Session واقعی اثبات کند، شامل بازگشت پاسخ و یک چرخه Tool Calling با ابزار واقعی OpenCode. بدون آمادگی PR پیاده‌سازی Gateway و آزمون زنده، پذیرش یکپارچگی Sub2API Plus اعلام نشود؛ توسعه و تست مستقل Scheduler به Gateway وابسته نیست.
 
 ## ۵. مرز Account / Project / Session
 
@@ -244,4 +244,4 @@ ChatGPT
 
 قابلیت زمانی تکمیل‌شده محسوب می‌شود که کاربر بتواند در یک رابط واقعی چندین زمان‌بندی با دکمهٔ + بسازد و مدیریت کند، سرویس مستقل از UI اجرا گردد، پیام دقیق به Session مقصد و حساب مجاز تحویل شود و مسیر واقعی provider از Sub2API Plus و Browser Agent همان حساب عبور کند، خطا و محدودیت مصرف به روش ایمن مدیریت شوند، رفتار ری‌استارت و جداسازی حساب‌ها با آزمون و شواهد زنده تأیید شده باشد.
 
-تصمیم‌های افزوده‌شده دربارهٔ SQLite، systemd، حالت delivery_unknown و سیاست missed/catch-up پیشنهادهای اجرایی برای جلوگیری از ازدست‌رفتن یا ارسال تکراری‌اند؛ جزئیات نهایی باید بعد از بررسی API و نسخهٔ OpenCode تثبیت شوند. این PR فقط سند است؛ هیچ نصب، اجرای زمان‌بندی، تغییر کد یا تضمین موفقیت زنده را ادعا نمی‌کند.
+تصمیم‌های افزوده‌شده دربارهٔ SQLite، systemd، حالت delivery_unknown و سیاست missed/catch-up پیشنهادهای اجرایی برای جلوگیری از ازدست‌رفتن یا ارسال تکراری‌اند؛ جزئیات نهایی باید بعد از بررسی API و نسخهٔ OpenCode تثبیت شوند. در این PR Scheduler مستقل، سرویس SQLite و systemd پیشنهادی، رابط companion و ورودی افزونهٔ GUI پیاده شده‌اند. تست‌ها از نتیجهٔ زندهٔ OpenCode Desktop و Sub2API Plus متمایزند؛ تا اجرای آزمون زنده هیچ تضمین موفقیت عملیاتی ادعا نمی‌شود.

@@ -7,8 +7,10 @@
     "dev": "tsx src/index.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts && node --test tests/*.test.mjs",
-    "smoke": "tsx scripts/smoke-test.ts"
+    "test": "node --import tsx --test tests/*.test.ts tests/*.test.mjs",
+    "smoke": "tsx scripts/smoke-test.ts",
+    "test:scheduler": "node --import tsx --test tests/scheduler.test.mjs tests/scheduler-http.test.mjs",
+    "scheduler:build-plugin": "npm --prefix scheduler/plugin run build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

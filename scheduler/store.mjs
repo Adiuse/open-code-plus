@@ -1,0 +1,52 @@
+import {DatabaseSync} from 'node:sqlite';
+import {createHash,randomUUID} from 'node:crypto';
+import {chmodSync} from 'node:fs';
+import {elapsed} from './time.mjs';
+const WAITING="'scheduled','queued_busy','blocked_usage_limit','blocked_unavailable'";
+const PENDING=WAITING+",'dispatching','delivery_unknown','blocked_authentication','blocked_destination'";
+const idFor=(id,due)=>createHash('sha256').update(`${id}:${due}`).digest('hex');
+export class Store {
+  constructor(file,account){this.db=new DatabaseSync(file);if(file!==':memory:')chmodSync(file,0o600);this.account=account;this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
+  CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY,spec TEXT NOT NULL,revision INTEGER NOT NULL,enabled INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,next_due INTEGER,created INTEGER NOT NULL,updated INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS occurrences(id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL REFERENCES schedules(id),revision INTEGER NOT NULL,project TEXT NOT NULL,session TEXT NOT NULL,body TEXT NOT NULL,due INTEGER NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL,reason TEXT,remote_id TEXT,execution_status TEXT,execution_reason TEXT,retry_until INTEGER,execution_checked INTEGER,created INTEGER NOT NULL,updated INTEGER NOT NULL, UNIQUE(schedule_id,due));
+  CREATE INDEX IF NOT EXISTS due_idx ON occurrences(status,next_attempt,due);`);
+  this.db.prepare('INSERT OR IGNORE INTO meta VALUES (?,?)').run('account',account);this.db.prepare('INSERT OR IGNORE INTO meta VALUES (?,?)').run('schemaVersion','1');if(this.db.prepare("SELECT value FROM meta WHERE key='schemaVersion'").get().value!=='1'){this.db.close();throw new Error('Unsupported scheduler database schema version');}
+  if(this.db.prepare("SELECT value FROM meta WHERE key='account'").get().value!==account){this.db.close();throw new Error('Store belongs to another account');}}
+  tx(fn){this.db.exec('BEGIN IMMEDIATE');try{const v=fn();this.db.exec('COMMIT');return v;}catch(e){this.db.exec('ROLLBACK');throw e;}}
+  row(r){return r?{...r,spec:JSON.parse(r.spec),enabled:!!r.enabled,deleted:!!r.deleted}:null;}
+  get(id){return this.row(this.db.prepare('SELECT * FROM schedules WHERE id=?').get(id));}
+  list(){return this.db.prepare('SELECT * FROM schedules WHERE deleted=0 ORDER BY created,id').all().map(r=>this.row(r));}
+  history(limit=200,offset=0){return this.db.prepare('SELECT id,schedule_id,revision,project,session,due,status,attempts,next_attempt,reason,remote_id,execution_status,execution_reason,retry_until,created,updated FROM occurrences ORDER BY due DESC,id DESC LIMIT ? OFFSET ?').all(limit,offset);}
+  create(spec,first,now){const id=randomUUID();this.db.prepare('INSERT INTO schedules(id,spec,revision,enabled,next_due,created,updated) VALUES(?,?,1,1,?,?,?)').run(id,JSON.stringify(spec),first,now,now);return this.get(id);}
+  assertEditable(id,rev){const row=this.get(id);if(!row||row.deleted)throw new Error('Schedule not found');if(row.revision!==rev)throw new Error('Schedule changed; refresh before saving');return row;}
+  replace(id,rev,spec,first,now){return this.tx(()=>{this.assertEditable(id,rev);this.cancelPending(id,now,'edited');this.db.prepare('UPDATE schedules SET spec=?,revision=revision+1,next_due=?,updated=? WHERE id=?').run(JSON.stringify(spec),first,now,id);return this.get(id);});}
+  cancelPending(id,now,reason){this.db.prepare(`UPDATE occurrences SET status='cancelled',reason=?,updated=? WHERE schedule_id=? AND status IN (${WAITING},'blocked_authentication','blocked_destination')`).run(reason,now,id);}
+  setEnabled(id,rev,enabled,now){return this.tx(()=>{const row=this.assertEditable(id,rev);if(!enabled){ // preserve queued work while paused, not dispatching
+    this.db.prepare('UPDATE schedules SET enabled=0,revision=revision+1,updated=? WHERE id=?').run(now,id);
+  }else{this.db.prepare('UPDATE schedules SET enabled=1,revision=revision+1,updated=? WHERE id=?').run(now,id);}return this.get(id);});}
+  remove(id,rev,now){return this.tx(()=>{this.assertEditable(id,rev);this.cancelPending(id,now,'deleted');this.db.prepare('UPDATE schedules SET enabled=0,deleted=1,revision=revision+1,next_due=NULL,updated=? WHERE id=?').run(now,id);});}
+  // Only process with exclusive service lock may recover dispatching records. Never automatically resend ambiguity.
+  recover(now){this.db.prepare("UPDATE occurrences SET status='delivery_unknown',reason='restart_during_dispatch',updated=? WHERE status='dispatching'").run(now);}
+  materialize(now){return this.tx(()=>{const rows=this.db.prepare(`SELECT * FROM schedules s WHERE enabled=1 AND deleted=0 AND next_due<=? AND NOT EXISTS (SELECT 1 FROM occurrences o WHERE o.schedule_id=s.id AND o.status IN (${PENDING})) ORDER BY next_due,id LIMIT 200`).all(now);for(const r of rows){const spec=JSON.parse(r.spec),{due,next,skipped}=elapsed(spec,r.next_due,now);const lateness=now-due;
+      // A normal timer tick is allowed within 30 seconds; longer downtime requires explicit catchup policy.
+      const permitted=lateness<=30000||(spec.missedPolicy==='catchup'&&lateness<=spec.graceMinutes*60000);
+      if(skipped>0){const missedId=idFor(r.id,r.next_due);this.db.prepare('INSERT OR IGNORE INTO occurrences(id,schedule_id,revision,project,session,body,due,status,next_attempt,reason,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(missedId,r.id,r.revision,spec.projectId,spec.sessionId,'',r.next_due,'missed',now,`coalesced_${skipped}_older_occurrences`,now,now);}
+      this.db.prepare("INSERT INTO occurrences(id,schedule_id,revision,project,session,body,due,status,next_attempt,reason,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(schedule_id,due) DO UPDATE SET revision=excluded.revision,project=excluded.project,session=excluded.session,body=excluded.body,status=excluded.status,next_attempt=excluded.next_attempt,reason=excluded.reason,updated=excluded.updated,attempts=0 WHERE occurrences.status='cancelled' AND occurrences.reason='edited'").run(idFor(r.id,due),r.id,r.revision,spec.projectId,spec.sessionId,spec.message,due,permitted?'scheduled':'missed',now,permitted?null:'outside_catchup_window',now,now);
+      this.db.prepare('UPDATE schedules SET next_due=?,updated=? WHERE id=?').run(next,now,r.id);
+    }return rows.length;});}
+  // Earlier outstanding work blocks later work in the same session, including uncertain delivery.
+  candidates(now){return this.db.prepare(`SELECT o.* FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE s.enabled=1 AND s.deleted=0 AND o.status IN (${WAITING}) AND o.next_attempt<=? AND NOT EXISTS(SELECT 1 FROM occurrences p JOIN schedules ps ON ps.id=p.schedule_id WHERE p.session=o.session AND p.id<>o.id AND ((p.status IN ('dispatching','delivery_unknown')) OR (ps.enabled=1 AND ps.deleted=0 AND p.status IN (${WAITING},'blocked_destination','blocked_authentication') AND (p.due<o.due OR (p.due=o.due AND p.id<o.id))))) ORDER BY o.due,o.id LIMIT 30`).all(now);}
+  claim(id,now){return this.tx(()=>{const row=this.db.prepare(`SELECT o.* FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE o.id=? AND s.enabled=1 AND s.deleted=0 AND o.status IN (${WAITING}) AND o.next_attempt<=?`).get(id,now);if(!row)return null;const blocked=this.db.prepare("SELECT 1 FROM occurrences WHERE session=? AND id<>? AND status IN ('dispatching','delivery_unknown')").get(row.session,id);if(blocked)return null;this.db.prepare("UPDATE occurrences SET status='dispatching',attempts=attempts+1,updated=? WHERE id=?").run(now,id);return {...row,status:'dispatching',attempts:row.attempts+1};});}
+  finish(id,status,now,{reason=null,next=now,remoteId=null}={}){return this.db.prepare("UPDATE occurrences SET status=?,reason=?,next_attempt=?,remote_id=COALESCE(?,remote_id),execution_status=CASE WHEN ?='delivered' THEN 'pending' ELSE execution_status END,updated=? WHERE id=? AND status='dispatching'").run(status,reason,next,remoteId,status,now,id).changes===1;}
+  getOccurrence(id){return this.db.prepare('SELECT * FROM occurrences WHERE id=?').get(id);}
+  unknown(){return this.db.prepare("SELECT * FROM occurrences WHERE status='delivery_unknown' ORDER BY updated LIMIT 50").all();}
+  reconciled(id,remoteId,now){return this.db.prepare("UPDATE occurrences SET status='delivered',remote_id=?,reason='confirmed_by_existing_message',execution_status='pending',updated=? WHERE id=? AND status='delivery_unknown'").run(remoteId,now,id).changes===1;}
+  awaitingExecution(now){return this.db.prepare("SELECT * FROM occurrences WHERE status='delivered' AND execution_status='pending' AND (execution_checked IS NULL OR execution_checked<=?) ORDER BY COALESCE(execution_checked,0),due LIMIT 20").all(now-30000);}
+  noteExecution(id,result,now){this.db.prepare("UPDATE occurrences SET execution_status=?,execution_reason=?,retry_until=?,execution_checked=? WHERE id=? AND status='delivered' AND execution_status='pending'").run(result.status,result.reason??null,result.retryUntil??null,now,id);}
+  usageHold(session,now){return this.db.prepare("SELECT 1 FROM occurrences WHERE session=? AND execution_status='blocked_usage_limit' AND (retry_until IS NULL OR retry_until>?) LIMIT 1").get(session,now);}
+  // Explicit abandonment does not resend. Auth/destination blocks can only be retried after user action.
+  resolve(id,action,now){return this.tx(()=>{const o=this.getOccurrence(id);if(!o)throw new Error('Occurrence not found');if(action==='release'&&o.status==='delivered'&&o.execution_status==='blocked_usage_limit'){this.db.prepare("UPDATE occurrences SET execution_status='usage_limit_acknowledged',execution_checked=? WHERE id=?").run(now,id);return;}if(action==='abandon'&&['delivery_unknown','blocked_authentication','blocked_destination','blocked_usage_limit','blocked_unavailable','queued_busy','scheduled'].includes(o.status)){this.db.prepare("UPDATE occurrences SET status='cancelled',reason='abandoned_by_user',updated=? WHERE id=?").run(now,id);return;}
+    if(action==='retry'&&['blocked_authentication','blocked_destination','blocked_usage_limit','blocked_unavailable'].includes(o.status)){this.db.prepare("UPDATE occurrences SET status='scheduled',attempts=0,next_attempt=?,reason='retry_requested',updated=? WHERE id=?").run(now,now,id);return;}throw new Error('Action not permitted for this occurrence');});}
+  close(){this.db.close();}
+}

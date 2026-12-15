@@ -1,0 +1,20 @@
+{
+  "name": "opencode-session-scheduler",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.5.1"
+  },
+  "devDependencies": {
+    "solid-js": "^1.9.9",
+    "vite": "7.3.1",
+    "vite-plugin-solid": "^2.11.8"
+  }
+}

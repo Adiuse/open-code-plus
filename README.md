@@ -209,3 +209,7 @@ In 0.2.0 and later, each account Bridge connects only to its own server:
 - account 2 Bridge -> `49375`
 
 The second account is not a Worker of the first account. Each account is its own independent Manager ecosystem, and each project inside that account has its own Manager Session and Worker Registry.
+
+## OpenCode Session Scheduler
+
+The optional account-local Session Scheduler delivers scheduled messages to existing OpenCode sessions, with a durable background service and an experimental GUI launcher. It is provider-independent and targets Sub2API Plus as a separately verified end-to-end integration. See [installation and operation](scheduler/README.md) and [architecture (Persian)](docs/architecture/opencode-session-scheduler-fa.md).
