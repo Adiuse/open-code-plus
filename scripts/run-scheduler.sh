@@ -8,6 +8,7 @@ STATE="$HOME/.local/state/opencode-orchestrator/$ACCOUNT_ID/scheduler"
 mkdir -p "$STATE"
 [[ ! -L "$STATE" && -O "$STATE" ]] || { echo 'Unsafe state directory' >&2; exit 1; }
 chmod 700 "$STATE"
+[[ ! -L "$STATE/service.lock" && ( ! -e "$STATE/service.lock" || -O "$STATE/service.lock" ) ]] || { echo 'Unsafe scheduler lock' >&2; exit 1; }
 if [[ "${1:-}" == --token ]]; then exec node --import tsx "$ROOT/scheduler/serve.mjs" --token; fi
 SECRET="$ROOT/.account.env"
 [[ -f "$SECRET" && -O "$SECRET" && ! -L "$SECRET" ]] || { echo 'Run scripts/capture-account-secret.sh first as the account owner.' >&2; exit 1; }
