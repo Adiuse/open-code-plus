@@ -97,6 +97,32 @@ Existing OpenCode provider and tool permissions
 
 پیشنهاد اجرایی قابل بررسی: سرویس کاربری systemd روی لینوکس با restart policy و یک فرآیند فعال به ازای هر حساب؛ ترتیب راه‌اندازی و وابستگی به OpenCode باید تثبیت و تست شود. اگر UI بسته باشد، تا زمانی که سیستم، سرویس Scheduler و سرور OpenCode در دسترس باشند، زمان‌بندی اجرا می‌شود. هنگام خاموشی یا suspend سیستم، ارسال دقیق تضمین نمی‌شود.
 
+### ۴.۱ اتصال الزام‌آور به Sub2API Plus
+
+مسیر عملیاتی نهایی این قابلیت باید با Gateway پروژهٔ [Sub2API Plus (Adiuse/sub2api-)](https://github.com/Adiuse/sub2api-) یکپارچه باشد. مرجع قرارداد Browser Agent Tool Calling: [PR #5 در مخزن Sub2API Plus](https://github.com/Adiuse/sub2api-/pull/5) و سند docs/OPENCODE_BROWSER_AGENT_TOOL_CALLING_FA.md. این وابستگی در حال توسعه و نیازمند آزمون زنده است؛ وجود سند به معنای آماده بودن Gateway یا اتصال عملیاتی نیست.
+
+~~~text
+OpenCode Session Scheduler (per account)
+  | scheduled message -> existing session ID
+  v
+OpenCode Server (same account / project / session)
+  | account-scoped provider configuration + API credential
+  v
+Sub2API Plus Gateway (account-pinned routing)
+  | text-based local tool conversion / Browser Agent
+  v
+Browser Agent + dedicated browser profile of the same ChatGPT account
+  v
+ChatGPT
+~~~
+
+- Scheduler فقط پیام را به Session موجود از طریق API OpenCode می‌فرستد؛ خودش client مستقیم ChatGPT یا Browser Agent نیست و نیازی به نگهداری cookie یا OAuth حساب ChatGPT ندارد.
+- Provider آن Session باید برای مسیر Sub2API Plus و API key محدود به همان اکوسیستم پیکربندی و در صورت امکان با API معتبر بررسی شود. اگر مسیر/مالکیت قابل تأیید نیست یا Gateway در دسترس نیست، تحویل مسدود و گزارش شود؛ Scheduler نباید provider یا مدل را خودکار عوض کند.
+- مسیریابی حساب و اتصال به پروفایل مرورگر اختصاصی همان حساب مسئولیت Gateway است؛ اجرای ابزار، دریافت نتایج ابزار و مجوز اجرا همچنان مسئولیت OpenCode باقی می‌ماند.
+- خطاهای rate limit، authentication، browser binding، unavailable و timeout در صورت وجود از قرارداد واقعی Gateway/OpenCode استخراج، تفکیک و به وضعیت‌های Scheduler نگاشت شوند. تأیید تحویل پیام به OpenCode معادل موفقیت درخواست Gateway یا اجرای کار نیست.
+- هیچ اتصال مستقیم جایگزین به ChatGPT، تغییر حساب، fallback به OAuth یا عبور از سقف مصرف برای جبران اجرای زمان‌بندی‌شده مجاز نیست.
+- آزمون نهایی باید مسیر کامل Scheduler -> OpenCode -> Sub2API Plus -> Browser Agent -> ChatGPT را در حساب مشخص و Session واقعی اثبات کند، شامل بازگشت پاسخ و یک چرخه Tool Calling با ابزار واقعی OpenCode. بدون آمادگی PR پیاده‌سازی Gateway و آزمون زنده، پذیرش کامل اعلام نشود.
+
 ## ۵. مرز Account / Project / Session
 
 بر اساس معماری PR #1، هر حساب ChatGPT یک اکوسیستم مستقل است؛ هر پروژه Manager Session، Context و تیم خودش را دارد. زمان‌بندی قابلیت حساب‌محور است ولی هر زمان‌بندی فقط مقصد مشخص و مجاز در پروژهٔ متعلق به همان حساب را دارد.
@@ -198,6 +224,8 @@ Existing OpenCode provider and tool permissions
 | مقصد حذف‌شده | خطای روشن بدون ساخت Session یا انتخاب مقصد جدید |
 | Account isolation | هیچ خواندن/نوشتن/ارسال با جعل شناسه‌های حساب دیگر مجاز نباشد |
 | Project isolation | Session متعلق به پروژهٔ دیگر قابل انتخاب از scope غیرمجاز نباشد |
+| یکپارچگی Sub2API Plus | پیام زمان‌دار در Session واقعی با provider متصل به Gateway، Browser Agent همان حساب و چرخه Tool Calling معتبر، بدون fallback، اثبات شود |
+| خطای Gateway | قطع Gateway/Browser Agent و محدودیت مصرف 429 به وضعیت مشخص نگاشت شود، بدون ارسال مجدد کور یا استفاده از حساب دیگر |
 | شواهد زنده | در OpenCode واقعی، پیام زمان‌دار و حفظ Session و اجرای بعدی با trace غیرحساس اثبات شوند |
 
 تست واحد، یکپارچه، بازیابی، امنیت و آزمون زنده روی نسخهٔ واقعی OpenCode لازم است؛ تست Mock به تنهایی تأیید رابط یا تحویل زنده نیست.
@@ -214,6 +242,6 @@ Existing OpenCode provider and tool permissions
 
 ## ۱۲. تعریف پایان
 
-قابلیت زمانی تکمیل‌شده محسوب می‌شود که کاربر بتواند در یک رابط واقعی چندین زمان‌بندی با دکمهٔ + بسازد و مدیریت کند، سرویس مستقل از UI اجرا گردد، پیام دقیق به Session مقصد و حساب مجاز تحویل شود، خطا و محدودیت مصرف به روش ایمن مدیریت شوند، رفتار ری‌استارت و جداسازی حساب‌ها با آزمون و شواهد زنده تأیید شده باشد.
+قابلیت زمانی تکمیل‌شده محسوب می‌شود که کاربر بتواند در یک رابط واقعی چندین زمان‌بندی با دکمهٔ + بسازد و مدیریت کند، سرویس مستقل از UI اجرا گردد، پیام دقیق به Session مقصد و حساب مجاز تحویل شود و مسیر واقعی provider از Sub2API Plus و Browser Agent همان حساب عبور کند، خطا و محدودیت مصرف به روش ایمن مدیریت شوند، رفتار ری‌استارت و جداسازی حساب‌ها با آزمون و شواهد زنده تأیید شده باشد.
 
 تصمیم‌های افزوده‌شده دربارهٔ SQLite، systemd، حالت delivery_unknown و سیاست missed/catch-up پیشنهادهای اجرایی برای جلوگیری از ازدست‌رفتن یا ارسال تکراری‌اند؛ جزئیات نهایی باید بعد از بررسی API و نسخهٔ OpenCode تثبیت شوند. این PR فقط سند است؛ هیچ نصب، اجرای زمان‌بندی، تغییر کد یا تضمین موفقیت زنده را ادعا نمی‌کند.
