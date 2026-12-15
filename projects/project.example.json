@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "project-example",
+  "name": "Example Project",
+  "directory": "/home/amirlin2/Projects/example-project",
+  "managerSessionId": null,
+  "workers": [],
+  "source": {
+    "type": "local"
+  }
+}

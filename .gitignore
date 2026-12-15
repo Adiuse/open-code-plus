@@ -1,0 +1,28 @@
+node_modules/
+dist/
+.account.env
+.account.env.tmp.*
+.env
+account.json
+projects/*.json
+!projects/project.example.json
+*.tmp
+
+# Environment secrets
+.env.*
+!.env.example
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Runtime logs
+*.log
+
+# OS files
+.DS_Store
+
+# Local account configuration backups
+account.json.backup*
