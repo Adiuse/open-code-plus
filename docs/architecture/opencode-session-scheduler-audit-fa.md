@@ -24,7 +24,7 @@
 | R07 / ۳ | خطای قابل فهم و حفظ پیش‌نویس؛ کپی اختیاری؛ وضعیت فعلی و next due | UI `act/refresh/showLogin/card`، status label، detail و clipboard با تأیید؛ HTTP auth/CRUD و DOM smoke | تأیید محلی برای CRUD؛ کپی و ظاهر واقعی نیازمند پذیرش مرورگر |
 | R08 / ۴،۱۱ | سرویس پس‌زمینه مستقل از GUI و MCP Bridge | [serve.mjs](../../scheduler/serve.mjs)، [run-scheduler.sh](../../scripts/run-scheduler.sh)، [install-scheduler-service.sh](../../scripts/install-scheduler-service.sh)؛ engine clock مستقل از network | بازبینی استاتیک + bash syntax؛ systemd واقعی و بسته شدن UI هنوز لازم |
 | R09 / ۴،۱۱ | extension point رسمی/companion مجاز، ورودی از OpenCode | [gui.tsx](../../scheduler/plugin/src/gui.tsx)، GUI SDK 2.5.1؛ Vite build و typecheck؛ UI وب companion | تأیید build؛ launcher بومی است، مدیریت کامل در companion نه پنجره بومی؛ load واقعی Desktop لازم |
-| R10 / ۴.۱،۵ | Scheduler مستقل از Provider، بدون fallback/OAuth/تغییر Provider یا حساب؛ مدل فقط با انتخاب صریح در همان Provider | Adapter فقط OpenCode loopback، `session.prompt` با ID و text؛ تست SDK؛ هیچ فراخوانی مستقیم ChatGPT/Gateway | تأیید محلی؛ رفتار واقعی Provider تحت کنترل OpenCode/Gateway است |
+| R10 / ۴.۱،۵ | Scheduler مستقل از Provider، بدون fallback/OAuth/تغییر Provider یا حساب؛ مدل فقط با انتخاب صریح در همان Provider | Adapter فقط OpenCode loopback، `session.prompt` با ID و text؛ تست SDK؛ هیچ فراخوانی مستقیم ChatGPT؛ از بازبینی بخش ۶ GET محدود manifest Gateway اختیاری | تأیید محلی؛ رفتار واقعی Provider تحت کنترل OpenCode/Gateway است |
 | R11 / ۴.۱،۱۰،۱۲ | مسیر واقعی Sub2API Plus، Browser Agent پروفایل همان حساب، Tool Calling واقعی | [قرارداد PR #5](https://github.com/Adiuse/sub2api-/pull/5)، مستند config و acceptance در README؛ Scheduler از Session موجود استفاده می‌کند | وابستگی بیرونی / پذیرش زنده؛ تست mock نمی‌تواند این مسیر را اثبات کند |
 | R12 / ۵،۹ | حساب جدا؛ port/credential/state مستقل؛ accountId از مالک نه payload | `readAccount`، run script check CLI bind، Store meta account، HTTP strict fields؛ تست DB owner mismatch و spoof | تأیید محلی؛ portal با سه سرویس HTTP مستقل تست شد؛ آزمون سه کاربر لینوکس و سه سرور واقعی لازم |
 | R13 / ۵،۹ | دامنهٔ پروژه معتبر و واقعی، عدم انتخاب مقصد جایگزین | Adapter `scopes/verify` دو بار قبل از تحویل، realpath، رد scope هم‌پوشان، archived و project mismatch؛ تست direct rejection | تأیید محلی؛ config تغییر یافته در سرور واقعی تست شود |
@@ -123,7 +123,7 @@
 | M12 | صف مستقل Sessionها، عدم تغییر مدل قبل از اتمام کار قبلی، سقف account | FIFO و gate اجرای pending وابسته به selection؛ تست concurrent same session و other session | تأیید محلی؛ busy race واقعی لازم |
 | M13 | تحویل از اجرای مدل جدا؛ تشخیص تنظیم واقعی/نامشخص و عدم replay | اولین assistant منتسب به user message شناسه‌دار، resolved vs observed، configuration_review_required مستقل از 429، deadline؛ تست mismatch/unverified/ack | تأیید محلی؛ trace واقعی مدل/ابزار لازم |
 | M14 | launcher داخل OpenCode، مسیر مستقل local/portal | [gui.tsx](../../scheduler/plugin/src/gui.tsx) با دو Command و pill portal در صورت config؛ build و typecheck GUI | تأیید build؛ native GUI load واقعی لازم |
-| M15 | حفظ Account/Provider binding به Sub2API Plus و کنترل permission | فقط مدل same-provider انتخاب صریح، هیچ credential مستقیم ChatGPT/Gateway، هیچ permission override، مستند شرط عدم atomicity | بازبینی استاتیک + تست SDK؛ پذیرش Sub2API Plus واقعی باز است |
+| M15 | حفظ Account/Provider binding به Sub2API Plus و کنترل permission | فقط مدل same-provider انتخاب صریح، هیچ credential مستقیم ChatGPT؛ کلید Gateway فقط private account-local در حالت strict بخش ۶، هیچ permission override، مستند شرط عدم atomicity | بازبینی استاتیک + تست SDK؛ پذیرش Sub2API Plus واقعی باز است |
 
 ### نتیجه تست این توسعه
 
@@ -144,3 +144,32 @@
 | L13 | portal و local GUI launcher در OpenCode Desktop نصب شده و سیستم واقعی | دو command، pill، گزینه‌های واقعی، overview و انتخاب حساب/Session، همهٔ برنامه‌ها پس از بسته‌شدن portal و OpenCode UI در account service باقی بمانند |
 
 **مرز اثبات:** SDK نصب‌شده دستورات switchAgent و switchModel را جدا از prompt می‌فرستد؛ endpoint اتمیک شرطی برای مجموعهٔ این تغییرات در قرارداد بررسی‌شده وجود ندارد. کنترل optimistic activity و قفل داخلی Scheduler احتمال تداخل را کاهش می‌دهند و در صورت شناسایی تداخل fail-closed عمل می‌کنند، ولی race نهایی با client خارجی را به‌طور مطلق حذف نمی‌کنند. فقط پیاده‌سازی و تست محلی تأیید شده است؛ پذیرش L01–L13 نیازمند دستگاه کاربر و Gateway واقعی است.
+
+## ۶. بازبینی مجدد بندبه‌بند و رفع نواقص (پایه `eb611923`)
+
+مبنای این مرحله آخرین head همان PR #2 و قرارداد SDK 2.5.1، به‌همراه کد واقعی manifest در شاخهٔ Sub2API Plus `feat/v7-web-api-compatibility` است. پیش از تغییر فایل‌ها، هش Git نسخهٔ محلی فایل‌های Scheduler/تست/اسناد با tree GitHub تطبیق داده شد. ۴۵ الزام پیشین به قوت خود باقی‌اند؛ این ۱۰ ردیف تکمیلی (مجموع ۵۵) جزئیات بازبینی کاربر را ثبت می‌کنند.
+
+| ID | الزام یا نقص کشف‌شده | اصلاح و شاهد آزمون | نتیجه |
+|---|---|---|---|
+| A01 | داشبورد مرکزی بیش از یک حساب، چند Session/موعد مستقل | portal و account scope بدون backend مشترک؛ تست ۳ حساب، ۴/۳/۵ Session (۱۲ مقصد)، ۲۴ Schedule و تنظیمات متمایز، رد مقصد حساب دیگر | تأیید محلی؛ حساب‌های واقعی لازم |
+| A02 | اعتبارسنجی صرف SDK برای effort کافی نبود (M06) | `gateway.mjs`: modelID/slug، capability manifest واقعی حساب، خواندن تنظیمات Variant، default و تعارض، بدون حدس از نام | اصلاح؛ mock HTTP + تست فیلتر/تعارض؛ اثر واقعی مدل نیازمند trace |
+| A03 | منبع manifest باید همان Provider/Account باشد (M03/M15) | فایل private دارای accountId/ProviderID، تطبیق دقیق URL/key در SDK provider.get، رد کلید redacted/ناموجود، route override و header نامعتبر، no redirect و no raw secret | اصلاح؛ تست فایل، key mismatch، عدم درخواست به مقصد دیگر و redirect |
+| A04 | تغییر نگاشت effort با ثابت ماندن نام Variant | `selection.gatewayEffort` pin سرور در schema v3، مقایسه در موعد، UI نمایش effort واقعی؛ برنامه legacy بدون pin نیازمند re-save در strict | اصلاح؛ تست pin/remap و spoof API |
+| A05 | حذف capability در حین switch | manifest مجدد پس از switchها قبل از fence انتهایی؛ توقف بدون prompt یا rollback، ثبت history | اصلاح؛ تست حذف effort حین switch |
+| A06 | strict inherited delivery قبلی با selection=null ممکن بود gate را دور بزند | claim و candidates pending برای strict و resolved_selection؛ guard حتی برای inherited | اصلاح؛ تست legacy pending هنگام فعال‌کردن strict و pending resolved |
+| A07 | revocation/expiry شناسایی‌شده بعد از await دیر اعمال می‌شد | recheck grant پس از body، verify/catalog و قبل mutation/rsp حساس؛ پاک کردن نمای منقضی | اصلاح؛ تست revoke حین POST و expiry حین خواندن catalog |
+| A08 | اتصال غیرهم‌زمان یک ID/port ممکن بود رقابت کند | رزرو در PortalRegistry و حفظ کنترل UI | اصلاح؛ تست concurrent enroll |
+| A09 | فقط اولین assistant بررسی می‌شد؛ پایان بدون شاهد ممکن بود review نشود | بررسی همه assistantهای منتسب و ثبت نخستین mismatch؛ hold حتی failure بدون شاهد | اصلاح؛ ۲ تست رگرسیون |
+| A10 | حفظ مسیر Gateway و جداسازی تنظیمات حساب به‌صورت عملی | strict فعال‌شدنی per-account، شرط fail-closed در صورت نبود key/endpoint اثبات‌پذیر، راهنمای نصب، عدم تغییر prompt/permission/Provider | تأیید محلی؛ نیاز به group اختصاصی و trace زنده |
+
+**نتیجهٔ تست:** `npm test`: ۱۰۴ موفق، ۰ ناموفق (۱۹ Bridge، ۸۵ Scheduler/HTTP/portal/Gateway؛ ۲۰ تست افزوده نسبت به ۸۴). `tests/scheduler-gateway.test.mjs` شامل ۱۳ تست جدید config/manifest/SDK/engine/redirect/PIN است؛ ۵ تست Portal/HTTP و ۲ تست مشاهدهٔ execution نیز اضافه شدند. Mock HTTP از سرور loopback واقعی Node استفاده می‌کند ولی Gateway واقعی یا ChatGPT نیست. Typecheck و build root و launcher موفق؛ وابستگی‌ها تغییر نکردند و ۱۶ هشدار شناخته‌شدهٔ SDK GUI از ممیزی پیشین همچنان حل‌نشده‌اند.
+
+### پذیرش زندهٔ تکمیلی
+
+| ID | سناریو | معیار پذیرش |
+|---|---|---|
+| L14 | سه حساب واقعی با group اختصاصی و API key همان حساب؛ strict=1 | تطبیق Provider endpoint/key در SDK واقعی، مقایسهٔ فهرست مدل/effort gateway بدون افشای key؛ هیچ درخواست یا fallback حساب دیگر؛ اگر SDK key را پنهان می‌کند، blocked و نیاز به attestation امن |
+| L15 | تغییر effort/model allowlist و Variant در Gateway در حین انتظار و اجرا | گزینه حذف و ارسال مسدود؛ no fallback؛ trace غیرحساس payload و Browser Agent همان حساب برای effort واقعی مطابق pin |
+| L16 | revoke/expiry portal در محیط Desktop چند حساب، و interleaving کاربر واقعی | بدون commit پس از revoke، بدون نمایش دادهٔ حساب منقضی، background مستقل؛ بررسی پنجرهٔ race خارجی و ثبت نتیجه |
+
+**محدودیت صریح:** group-scoped manifest (حتی local fallback) تضمین نمی‌کند Browser Agent واقعاً effort را اعمال کرده یا API-key group فقط یک upstream دارد. نتیجهٔ عملیاتی L01–L16 باز است. سه endpoint جدا در SDK نیازمند قفل اتمیک سمت سرور برای تضمین مطلق عدم تداخل با User/Bridge هستند. هیچ تغییری در مخزن Gateway داده نشده و هیچ حساب یا اعتبارنامهٔ واقعی در این محیط استفاده نشده است.

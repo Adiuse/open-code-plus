@@ -7,6 +7,7 @@ import { Store } from './store.mjs';
 import { Engine } from './engine.mjs';
 import { createHttp } from './http.mjs';
 import { readSettings } from './settings.mjs';
+import {readGatewayConfig,GatewayDiscovery} from './gateway.mjs';
 
 process.umask(0o077);
 const account=await readAccount(),settings=readSettings(process.env,+new URL(account.baseUrl).port);
@@ -26,7 +27,11 @@ if(!/^[a-f0-9]{64}$/.test(token))throw new Error('Invalid scheduler token');
 if(process.argv.includes('--token')){console.log(token);process.exit(0);} // explicit user action only; never service logs
 if(process.env.OPENCODE_SCHEDULER_LOCKED!=='1')throw new Error('Start through scripts/run-scheduler.sh (requires exclusive flock)');
 const dbFile=resolve(state,'scheduler.sqlite');for(const file of [dbFile,dbFile+'-wal',dbFile+'-shm'])await checkPrivateFile(file);
-const adapter=new Adapter(account,process.env.OPENCODE_PASSWORD,settings),store=new Store(dbFile,account.id);
+const required=process.env.OPENCODE_SCHEDULER_GATEWAY_REQUIRED;
+if(required!==undefined&&!['0','1'].includes(required))throw new Error('Invalid OPENCODE_SCHEDULER_GATEWAY_REQUIRED');
+const gatewayConfig=await readGatewayConfig(resolve(state,'gateway.json'),account.id,required==='1');
+const gateway=gatewayConfig?new GatewayDiscovery(gatewayConfig,settings):null;
+const adapter=new Adapter(account,process.env.OPENCODE_PASSWORD,{...settings,gateway}),store=new Store(dbFile,account.id);
 let closing=false;
 const engine=new Engine(store,adapter,{...settings,onFatal:()=>void shutdown(1)});
 const server=createHttp({store,adapter,account,token,port:settings.port,portalPort:settings.portalPort,maxMessageBytes:settings.maxMessageBytes});

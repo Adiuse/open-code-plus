@@ -149,15 +149,15 @@ export class Store {
       return rows.length;
     });
   }
-  candidates(now, batch = 30) {
+  candidates(now, batch = 30, requireObserved = false) {
     return this.db.prepare(`SELECT o.* FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE s.enabled=1 AND s.deleted=0 AND o.status IN (${WAITING}) AND o.next_attempt<=?
-      AND NOT EXISTS(SELECT 1 FROM occurrences p JOIN schedules ps ON ps.id=p.schedule_id WHERE p.session=o.session AND p.id<>o.id AND ((p.status IN ('checking','configuring','blocked_configuration','dispatching','delivery_unknown') OR (p.status='delivered' AND (p.configuration_review_required=1 OR (p.execution_status='pending' AND (p.selection IS NOT NULL OR o.selection IS NOT NULL))))) OR (ps.enabled=1 AND ps.deleted=0 AND p.status IN (${WAITING},${BLOCKED}) AND (p.due<o.due OR (p.due=o.due AND p.id<o.id))))) ORDER BY o.due,o.id LIMIT ?`).all(now, batch);
+      AND NOT EXISTS(SELECT 1 FROM occurrences p JOIN schedules ps ON ps.id=p.schedule_id WHERE p.session=o.session AND p.id<>o.id AND ((p.status IN ('checking','configuring','blocked_configuration','dispatching','delivery_unknown') OR (p.status='delivered' AND (p.configuration_review_required=1 OR (p.execution_status='pending' AND (p.selection IS NOT NULL OR p.resolved_selection IS NOT NULL OR o.selection IS NOT NULL OR ?=1))))) OR (ps.enabled=1 AND ps.deleted=0 AND p.status IN (${WAITING},${BLOCKED}) AND (p.due<o.due OR (p.due=o.due AND p.id<o.id))))) ORDER BY o.due,o.id LIMIT ?`).all(now,requireObserved?1:0,batch);
   }
-  claim(id, now) {
+  claim(id, now, requireObserved = false) {
     return this.tx(() => {
       const row = this.db.prepare(`SELECT o.*,s.revision AS current_revision FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE o.id=? AND s.enabled=1 AND s.deleted=0 AND o.status IN (${WAITING}) AND o.next_attempt<=?`).get(id, now);
       if (!row) return null;
-      const blocked = this.db.prepare(`SELECT 1 FROM occurrences p JOIN schedules ps ON ps.id=p.schedule_id WHERE p.session=? AND p.id<>? AND (p.status IN ('checking','configuring','blocked_configuration','dispatching','delivery_unknown') OR (p.status='delivered' AND (p.configuration_review_required=1 OR (p.execution_status='pending' AND (p.selection IS NOT NULL OR ? IS NOT NULL)))) OR (ps.enabled=1 AND ps.deleted=0 AND p.status IN (${WAITING},${BLOCKED}) AND (p.due<? OR (p.due=? AND p.id<?))))`).get(row.session, id, row.selection, row.due, row.due, id);
+      const blocked = this.db.prepare(`SELECT 1 FROM occurrences p JOIN schedules ps ON ps.id=p.schedule_id WHERE p.session=? AND p.id<>? AND (p.status IN ('checking','configuring','blocked_configuration','dispatching','delivery_unknown') OR (p.status='delivered' AND (p.configuration_review_required=1 OR (p.execution_status='pending' AND (p.selection IS NOT NULL OR p.resolved_selection IS NOT NULL OR ? IS NOT NULL OR ?=1)))) OR (ps.enabled=1 AND ps.deleted=0 AND p.status IN (${WAITING},${BLOCKED}) AND (p.due<? OR (p.due=? AND p.id<?))))`).get(row.session,id,row.selection,requireObserved?1:0,row.due,row.due,id);
       if (blocked) return null;
       this.db.prepare("UPDATE occurrences SET status='checking',claim_revision=?,updated=? WHERE id=?").run(row.current_revision, now, id);
       return { ...row, status: 'checking', claim_revision: row.current_revision };
@@ -173,7 +173,7 @@ export class Store {
     return this.db.prepare("SELECT phase,detail,created FROM configuration_events WHERE occurrence_id=? ORDER BY seq DESC LIMIT 20").all(id).reverse().map(e=>({...e,detail:e.detail?JSON.parse(e.detail):null}));
   }
   recordConfiguration(id,rev,phase,detail,now){
-    if(!['agent_requested','agent_verified','model_requested','model_verified','final_verified'].includes(phase))throw new Error('Invalid configuration phase');
+    if(!['agent_requested','agent_verified','model_requested','model_verified','final_verified','gateway_verified'].includes(phase))throw new Error('Invalid configuration phase');
     return this.tx(()=>{if(!this.claimValid(id,rev)||this.getOccurrence(id).status!=='configuring')return false;this.event(id,phase,detail,now);return true;});
   }
   beginConfiguration(id,rev,target,now) {
@@ -216,7 +216,7 @@ export class Store {
     return this.db.prepare("SELECT * FROM occurrences WHERE status='delivered' AND execution_status='pending' AND (execution_checked IS NULL OR execution_checked<=?) ORDER BY COALESCE(execution_checked,0),due,id LIMIT ?").all(now - 30000, limit);
   }
   noteExecution(id, result, now) {
-    this.db.prepare("UPDATE occurrences SET execution_status=?,execution_reason=?,retry_until=?,execution_checked=?,provider=COALESCE(?,provider),observed_selection=COALESCE(?,observed_selection),configuration_mismatch=CASE WHEN ?=1 THEN 1 ELSE configuration_mismatch END,configuration_review_required=CASE WHEN ?=1 OR (resolved_selection IS NOT NULL AND ?='unknown') THEN 1 ELSE configuration_review_required END WHERE id=? AND status='delivered' AND execution_status='pending'").run(result.status, result.reason ?? null, result.retryUntil ?? null, now, result.provider || null,result.observed?JSON.stringify(result.observed):null,result.mismatch?1:0,result.mismatch?1:0,result.status,id);
+    this.db.prepare("UPDATE occurrences SET execution_status=?,execution_reason=?,retry_until=?,execution_checked=?,provider=COALESCE(?,provider),observed_selection=COALESCE(?,observed_selection),configuration_mismatch=CASE WHEN ?=1 THEN 1 ELSE configuration_mismatch END,configuration_review_required=CASE WHEN ?=1 OR (resolved_selection IS NOT NULL AND (?='unknown' OR (?<>'pending' AND observed_selection IS NULL AND ? IS NULL))) THEN 1 ELSE configuration_review_required END WHERE id=? AND status='delivered' AND execution_status='pending'").run(result.status, result.reason ?? null, result.retryUntil ?? null, now, result.provider || null,result.observed?JSON.stringify(result.observed):null,result.mismatch?1:0,result.mismatch?1:0,result.status,result.status,result.observed?JSON.stringify(result.observed):null,id);
   }
   usageHold(session, now, provider = null, excludeId = '') {
     // Includes explicitly rejected prompts as well as an attributable model failure.

@@ -116,7 +116,7 @@ Browser Agent + dedicated browser profile of the same ChatGPT account
 ChatGPT
 ~~~
 
-- Scheduler فقط پیام را به Session موجود از طریق API OpenCode می‌فرستد؛ خودش client مستقیم ChatGPT یا Browser Agent نیست و نیازی به نگهداری cookie یا OAuth حساب ChatGPT ندارد.
+- Scheduler پیام را فقط به Session موجود از طریق API OpenCode می‌فرستد؛ در حالت strict بخش ۱۴ صرفاً GET فهرست قابلیت از Gateway همان حساب مجاز است. خودش client مستقیم ChatGPT یا Browser Agent نیست و نیازی به نگهداری cookie یا OAuth حساب ChatGPT ندارد.
 - در سناریوی پذیرش Sub2API Plus، Provider آن Session باید برای Gateway و API key محدود به همان اکوسیستم پیکربندی شود. Scheduler به مقصد معتبر OpenCode پیام می‌فرستد و Provider فعلی Session را تغییر نمی‌دهد؛ انتخاب یا پیکربندی Provider با کاربر و OpenCode است. برای سایر Providerهای مجاز نیز همین Scheduler بدون وابستگی به Gateway کار می‌کند.
 - مسیریابی حساب و اتصال به پروفایل مرورگر اختصاصی همان حساب مسئولیت Gateway است؛ اجرای ابزار، دریافت نتایج ابزار و مجوز اجرا همچنان مسئولیت OpenCode باقی می‌ماند.
 - خطاهای rate limit، authentication، browser binding، unavailable و timeout در صورت وجود از قرارداد واقعی Gateway/OpenCode استخراج، تفکیک و به وضعیت‌های Scheduler نگاشت شوند. تأیید تحویل پیام به OpenCode معادل موفقیت درخواست Gateway یا اجرای کار نیست.
@@ -272,7 +272,7 @@ OpenCode GUI launcher / local multi-account portal (static UI only)
 - `selection = {agent, model: {providerID,id,variant?}, policy}`: Agent یا مدل می‌تواند null باشد؛ مدل فقط از Provider جاری همان Session، بدون fallback. Agent از primary/all غیرمخفی واقعی، مدل از مدل‌های chat فعال در scope و Variant از گزینه‌های گزارش‌شدهٔ همان مدل. نام نمایشی برای هویت استفاده نمی‌شود؛ API باید ID واقعی را بپذیرد. گزینهٔ پیش‌فرض مدل یعنی variant صریح وجود ندارد؛ برای انتخاب صرف سطح استدلال، ابتدا مدل فعلی را صریحاً انتخاب کنید.
 - `policy: match` پیش‌فرض امن انتخاب صریح: فقط در صورت انطباق، بدون mutation. `policy: apply` اجازهٔ صریح اعمال در موعد و فقط پس از اثبات حالت آزاد؛ تنظیم باقی‌ماندهٔ Session بعد از ارسال خودکار rollback نمی‌شود. مجوزهای Build/Plan/ابزار از OpenCode می‌آیند؛ Scheduler هیچ مجوز یا Agent جدیدی ایجاد نمی‌کند.
 - فهرست catalog از SDK 2.5.1 `agent.list` / `model.list` با directory احراز شده؛ `session.switchAgent` / `session.switchModel` با `model.variant`. Provider و حساب پیش از ارسال مجدداً بررسی می‌شوند. تغییر ناخواسته یا default Agent در Provider دیگری مسدود می‌شود و هیچ prompt در Provider نامعتبر به‌صورت آگاهانه فرستاده نمی‌شود. تغییر جانبی اعلام‌شدهٔ Agent در همان Provider فقط در صورت مشاهدهٔ دقیق و بدون فعالیت مداخله‌گر پذیرفته می‌شود. پذیرش اثر variant در Sub2API Plus باید زنده اثبات شود.
-- schema v3: مهاجرت v1/v2 بدون تغییر occurrence/request ID. snapshot انتخاب با وقوع موعد، پیکربندی هدف تأییدشده، پیکربندی مشاهده‌شده در اولین پاسخ assistant منتسب، اختلاف/نیاز بازبینی مستقل، timestamp و رویدادهای durable پیکربندی. تاریخچهٔ آخرین ۲۰ رویداد را نشان می‌دهد؛ DB رویدادها را نگه می‌دارد. هیچ raw secret یا خطای خام در این رویدادها ثبت نمی‌شود.
+- schema v3: مهاجرت v1/v2 بدون تغییر occurrence/request ID. snapshot انتخاب با وقوع موعد، پیکربندی هدف تأییدشده، پیکربندی مشاهده‌شده در پاسخ‌های assistant منتسب (اولین مشاهده و در صورت اختلاف نخستین شاهد اختلاف)، اختلاف/نیاز بازبینی مستقل، timestamp و رویدادهای durable پیکربندی. تاریخچهٔ آخرین ۲۰ رویداد را نشان می‌دهد؛ DB رویدادها را نگه می‌دارد. هیچ raw secret یا خطای خام در این رویدادها ثبت نمی‌شود.
 
 ### ۱۳.۳. قفل و جلوگیری از تداخل
 
@@ -288,3 +288,35 @@ OpenCode GUI launcher / local multi-account portal (static UI only)
 - حداقل سه سرویس mock مستقل با project/session ID یکسان: تنها سرویس انتخاب‌شده schedule را بپذیرد؛ grant اشتباه، Origin غیرمجاز، کد استفاده‌شده، کد منقضی و spoof account رد شوند. portal بدون proxy است و account owner امکان revocation مستقل دارد.
 - تست‌های catalog واقعی قرارداد SDK، mode match/apply، variant غیرمجاز، Provider دیگر، Agent پیش‌فرض ناخواسته، busy/inbox، فعالیت کاربر در میان switch، pause/delete، restart در configuring، retry دستی، FIFO، observed execution mismatch و schema migration.
 - پذیرش زنده: سه حساب واقعی، چند Session هرکدام، portal باز و بسته، Agent/Variant قابل مشاهده، کاربر هم‌زمان در OpenCode واقعی و Gateway account-bound با trace غیرحساس. تا آن زمان پیاده‌سازی محلی و تست خودکار مجزا از پذیرش عملیاتی گزارش شود.
+
+## ۱۴. تکمیل و بازبینی بندبه‌بند: داشبورد و سطح استدلال Sub2API Plus
+
+### ۱۴.۱ حالت strict، منبع واقعی قابلیت‌ها و اتصال حساب
+
+در بازبینی commit `eb611923` مشخص شد نمایش Variant از SDK به‌تنهایی پشتیبانی Gateway را ثابت نمی‌کرد. در این نسخه [gateway.mjs](../../scheduler/gateway.mjs) به سرویس **محلی هر حساب** اضافه شده است. این حالت برای اکوسیستم هدف الزامی و در سرویس عمومی Provider-independent اختیاری است؛ در نصب Sub2API Plus، متغیر `OPENCODE_SCHEDULER_GATEWAY_REQUIRED=1` و فایل خصوصی `gateway.json` هر حساب را فعال کنید. راهنمای عملی و نمونهٔ بدون secret در [Scheduler README](../../scheduler/README.md#strict-sub2api-plus-capability-discovery-per-account).
+
+- مرجع Gateway بررسی‌شده در شاخهٔ `feat/v7-web-api-compatibility`: [gateway.go](https://github.com/Adiuse/sub2api-/blob/feat/v7-web-api-compatibility/backend/internal/server/routes/gateway.go) مسیر GET `/backend-api/codex/models` با API-key authorization؛ [openai_codex_models_handler.go](https://github.com/Adiuse/sub2api-/blob/feat/v7-web-api-compatibility/backend/internal/handler/openai_codex_models_handler.go) ساخت/merge/فهرست group؛ [openai_codex_model_metadata.go](https://github.com/Adiuse/sub2api-/blob/feat/v7-web-api-compatibility/backend/internal/service/openai_codex_model_metadata.go) فهرست مشترک `supported_reasoning_levels` و تعارض metadata. SDK 2.5.1 در `model.list`، `modelID` و `variants[].settings/body` و در `provider.get` اطلاعات تنظیمات endpoint را برمی‌گرداند.
+- مالک باید برای هر OpenCode server یک API-key group مجزا و اختصاصی به Browser Agent همان حساب ایجاد کند، بدون fallback به حساب دیگر. فایل private accountId/ProviderID/baseUrl/key با مالک و permission صحیح، خواندن بدون symlink، و تطبیق دقیق Provider واقعی SDK با Base URL و کلید همان حساب پیش از هر GET. کلید نامشخص/پنهان/متفاوت و هویت یا header مسیر نامعتبر = fail-closed. اگر سرور واقعی کلید را پنهان کند، لازم است قرارداد امن attestation سمت OpenCode/Gateway فراهم شود؛ غیرفعال‌کردن کنترل راه‌حل نیست.
+- Endpoint فقط HTTPS یا HTTP loopback، بدون redirect، body حداکثر ۴ MiB و deadline، بدون generation، بدون درخواست مستقیم ChatGPT. کلید و پاسخ خام Gateway از API داشبورد، log، history، DB و export خارج نمی‌شوند. هیچ کلید یا مسیر از فرم برنامه پذیرفته نمی‌شود.
+- اشتراک مدل‌ها: مدل chat فعال SDK در Provider فعلی، `modelID` برابر `slug` قابل عرضهٔ Gateway؛ اشتراک effort: Variant دارای تنظیم واقعی `reasoningEffort` / `reasoning_effort` / `reasoning.effort` و effort اعلام‌شده در manifest. نام Variant هیچ‌گاه به‌عنوان effort حدس زده نمی‌شود. Default نامعتبر، مدل/Variant حذف‌شده، override تغییر مسیر و تعارض metadata انتخاب خودکار جایگزین ندارند. UI منبع را (Gateway-advertised یا فقط OpenCode) صریح نشان می‌دهد.
+- `selection.gatewayEffort` فقط همراه مدل دارای Variant صریح ذخیره می‌شود؛ مقدار از سرور تثبیت می‌شود و در v3 snapshot موجود بدون migration جدید جا دارد. در strict mode ذخیرهٔ مجدد Variantهای قدیمی بدون pin لازم است. در صورت تغییر نگاشت ID ثابت به effort متفاوت، برنامه متوقف می‌شود. در موعد و پس از switchها پیش از آخرین fence دوباره بررسی می‌شود؛ strict inherited نیز وارد مسیر guard می‌شود. حالت OpenCode-only حق اجرای یک pin Gateway را ندارد.
+- **مرز اثبات:** manifest گروه ممکن است metadata محلی یا fallback تولید کند؛ این اثبات اشتراک قابلیت اعلام‌شده است، نه اثبات اثر واقعی داخل Browser Agent یا membership انحصاری گروه. پیکربندی اختصاصی Gateway و trace واقعی ضروری است. هیچ prompt در مسیر نامعتبر آگاهانه ارسال نمی‌شود؛ API اتمیک OpenCode همچنان موجود نیست.
+
+### ۱۴.۲ بازبینی جداسازی داشبورد و جلوگیری از تداخل
+
+- انقضای grant و revocation بعد از تمام awaitهای خواندن مقصد، catalog، JSON body و بلافاصله قبل از تغییر DB دوباره بررسی می‌شود. عملیات revocation در میانهٔ validation مانع commit یا افشای پاسخ حساب می‌شود. اتصال هم‌زمان در Registry روی ID و port رزرو می‌شود، logout/401 نمای خصوصی و پیش‌نویس حساب منقضی را پاک می‌کند.
+- حتی اگر schedule selection نداشته باشد، strict Gateway قبل از ارسال guard، snapshot و verified target ثبت می‌کند. تمام deliveryهای وابسته به پیکربندی یا strict، و تحویل pending قدیمی هنگام روشن‌کردن strict، مانع claim بعدی در همان Session تا مشاهدهٔ پایان کار می‌شوند. Session دیگر مستقل می‌ماند.
+- تمام پیام‌های assistant منتسب به همان user message بررسی می‌شوند؛ تغییر تنظیمات در پاسخ بعدی همان turn نیز mismatch است. اگر پایان اجرای guard شده بدون شاهد تنظیمات رخ دهد، hold بازبینی مستقل حفظ می‌شود. هیچ بازپخش یا rollback خودکار انجام نمی‌شود.
+
+### ۱۴.۳ ماتریس پذیرش دقیق این بازبینی
+
+| بند درخواست | تحقق در کد | آزمون یا مرز |
+|---|---|---|
+| سه یا بیشتر حساب، ۳/۴/۵ Session و چند برنامه مستقل | portal account selector و API مستقل، هر حساب دارای DB و scopes جدا | تست سه سرویس، ۱۲ Session و ۲۴ برنامه با Agent/model/variant متفاوت؛ تعداد داده نمونه سقف نیست |
+| افزودن/ویرایش/حذف/توقف چند برنامه از داشبورد | فرم هر حساب، context جدا، API revision + validation | تست واقعی HTTP، منع cross-account، auth/revoke/expiry race |
+| Build/Plan، مدل، effort مستقل | SDK agent.list/model.list/switchAgent/switchModel، selection + Gateway pin | تست قرارداد SDK، manifest mock HTTP، pin و remap |
+| اعتبارسنجی پیش از ارسال، انتظار idle، switch و بررسی صحت | Engine و Adapter preflight → quiet fence → guarded mutation → fresh manifest → promote → queue | تست busy، inbox، pause/delete، restart، حذف effort حین switch و mismatch |
+| حفظ جداسازی | exact account/service/project/session، manifest read-only با همان Provider key و private config | تست key/base URL mismatch، نبود کلید، redirects، account spoof، storage permissions |
+| حداقل تغییر در Gateway موجود | استفاده از مسیر manifest موجود، بدون تغییر Gateway و بدون prompt خارج OpenCode | live Browser Agent semantic effort و account-bound group باید جداگانه اثبات شود |
+
+این بازبینی تضمین اتمیک میان clientهای خارجی یا تأیید نصب واقعی نیست. شواهد جدید در [ماتریس ممیزی](opencode-session-scheduler-audit-fa.md) بخش ۶ ثبت شده‌اند.

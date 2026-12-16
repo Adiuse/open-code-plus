@@ -3,7 +3,7 @@ import { resolve, dirname, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OpenCode } from '@opencode/client';
 import { loadConfig } from '../src/config.ts';
-import { ConfigurationError,parseSelection,configOf,catalogOf,targetFor,sameModel,sameConfiguration } from './selection.mjs';
+import { ConfigurationError,parseSelection,configOf,catalogOf,targetFor,gatewayEffortFor,sameModel,sameConfiguration } from './selection.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const messageId = o => o.request_id || 'msg_' + o.id; // preserve v1 and reconciled IDs
@@ -63,10 +63,10 @@ function executionError(err) {
 }
 
 export class Adapter {
-  constructor(account,password, { timeoutMs = 10000, maxListPages = 100, maxHistoryPages = 20, executionDeadlineMs = 24 * 3600000, selectionQuietMs=1000 } = {}) {
+  constructor(account,password, { timeoutMs = 10000, maxListPages = 100, maxHistoryPages = 20, executionDeadlineMs = 24 * 3600000, selectionQuietMs=1000, gateway=null } = {}) {
     if (!password || password.length < 16) throw new Error('Missing account credential');
     this.account = account; this.timeoutMs = timeoutMs; this.maxListPages = maxListPages;
-    this.maxHistoryPages = maxHistoryPages; this.executionDeadlineMs = executionDeadlineMs;this.selectionQuietMs=selectionQuietMs;
+    this.maxHistoryPages = maxHistoryPages; this.executionDeadlineMs = executionDeadlineMs;this.selectionQuietMs=selectionQuietMs;this.gateway=gateway;
     this.client = OpenCode.make({ baseUrl:account.baseUrl, headers:{authorization:'Basic '+Buffer.from('opencode:'+password).toString('base64')} });
     this.warnings = [];
   }
@@ -129,14 +129,22 @@ export class Adapter {
     const info=await this.verify(project,session), current=configOf(info);
     const location={directory:info.location.directory};
     const [a,m]=await Promise.all([this.client.agent.list({location},this.opts()),this.client.model.list({location,types:['chat']},this.opts())]);
+    let catalog={...catalogOf(a.data,m.data,current.model?.providerID),gateway:{mode:'opencode-only'}};
+    if(this.gateway){
+      if(current.model?.providerID!==this.gateway.providerID)throw new ConfigurationError('gateway_provider_binding_mismatch');
+      const p=await this.client.provider.get({providerID:this.gateway.providerID,location},this.opts());
+      catalog=await this.gateway.catalog(p.data,m.data,catalog);
+    }
     const latest=await this.verify(project,session);
     if(!sameConfiguration(current,configOf(latest)))throw new ConfigurationError('catalog_selection_changed');
-    return {current,...catalogOf(a.data,m.data,current.model?.providerID)};
+    return {current,...catalog};
   }
   async validateSelection(project,session,value) {
-    const selection=parseSelection(value);if(!selection)return;
+    const selection=parseSelection(value);if(!selection&&!this.gateway)return;
     const c=await this.catalog(project,session);
-    targetFor(selection,c.current,c);
+    targetFor(selection??{agent:null,model:null},c.current,c);
+    if(selection?.model?.variant&&this.gateway)return {...selection,gatewayEffort:gatewayEffortFor(selection.model,c)};
+    return selection;
   }
   async idleSnapshot(o) {
     const info=await this.verify(o.project,o.session);
@@ -155,18 +163,21 @@ export class Adapter {
     return {...first,updated:time.updated,busy:time.busy??null,idle:time.idle??null,lastMessage:page.data[0]?.id??null};
   }
   async planSelection(o) {
-    const selection=parseSelection(o.selection);
+    const selection=parseSelection(o.selection)??(this.gateway?{agent:null,model:null,policy:'match'}:null);
     if(!selection)throw new ConfigurationError('selection_missing');
     const snapshot=await this.idleSnapshot(o);
     if(!snapshot)return {status:'queued_busy'};
     const catalog=await this.catalog(o.project,o.session);
+    if(this.gateway&&selection.model?.variant&&!selection.gatewayEffort)throw new ConfigurationError('gateway_reasoning_selection_requires_resave');
     const target=targetFor(selection,snapshot,catalog);
+    const gatewayEffort=gatewayEffortFor(target.model,catalog);
+    if(!sameConfiguration(snapshot,catalog.current))throw new ConfigurationError('concurrent_session_change');
     if(this.selectionQuietMs>0)await new Promise(r=>setTimeout(r,this.selectionQuietMs));
     const latest=await this.idleSnapshot(o);
     if(!latest)return {status:'queued_busy',provider:snapshot.model.providerID};
     if(!sameFence(snapshot,latest))throw new ConfigurationError('concurrent_session_change');
     if(selection.policy==='match'&&!sameConfiguration(snapshot,target))throw new ConfigurationError('selection_does_not_match');
-    return {status:'ready',snapshot,target,agentDefault:catalog.agents.find(a=>a.id===target.agent)?.model??null,provider:target.model.providerID};
+    return {status:'ready',snapshot,target,gatewayEffort,agentDefault:catalog.agents.find(a=>a.id===target.agent)?.model??null,provider:target.model.providerID};
   }
   async applySelection(o,plan,allowed,record=()=>true) {
     const check=()=>{if(!allowed())throw new ConfigurationError('schedule_changed_during_configuration');};
@@ -198,6 +209,14 @@ export class Adapter {
       await before();check();log('model_requested',target.model);check();
       await this.client.session.switchModel({sessionID:o.session,model:target.model},this.opts());
       await after({agent:previous.agent,model:target.model});log('model_verified',configOf(previous));
+    }
+    // Gateway may change its model manifest while switches are in flight.
+    // Always re-read at the actual target before the final activity fence.
+    if(this.gateway){
+      check();const c=await this.catalog(o.project,o.session);check();
+      if(!sameConfiguration(c.current,target))throw new ConfigurationError('concurrent_session_change');
+      if(gatewayEffortFor(target.model,c)!==plan.gatewayEffort)throw new ConfigurationError('gateway_reasoning_effort_changed');
+      log('gateway_verified',{model:target.model,effort:plan.gatewayEffort,source:'group_manifest'});
     }
     // Final activity/settings fence, even for match-only and no-op selections.
     await before();check();
@@ -250,7 +269,7 @@ export class Adapter {
       if(m.type==='user')return withObserved({status:'unknown',reason:'another_user_message'});
       if(m.type==='assistant'){
         provider=providerOf(m)||provider;
-        if(expected&&!observed){observed=configOf(m);mismatch=!sameConfiguration(expected,observed);}
+        if(expected){const actual=configOf(m);const different=!sameConfiguration(expected,actual);if(!observed||different&&!mismatch)observed=actual;mismatch=mismatch||different;}
       }
       if(m.type==='idle'){
         const err=m.error;

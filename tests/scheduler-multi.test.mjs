@@ -145,3 +145,13 @@ test('execution observation unavailable beyond deadline is review-required rathe
   const engine=new Engine(s,{execution:async()=>{throw new Error('offline');}},{clock:()=>now+60000,executionDeadlineMs:1000});await engine.inspect();
   assert.equal(s.getOccurrence(o.id).execution_status,'unknown');assert.equal(s.getOccurrence(o.id).configuration_review_required,1);
 }));
+test('a later assistant configuration change in the same attributable turn triggers review',async()=>{
+  const o={id:'a'.repeat(64),session:'ses_x',project:'project-a',body:'text',request_id:'msg_stable',resolved_selection:JSON.stringify({agent:'plan',model:selection.model}),updated:now};
+  const adapter={verify:async()=>{},opts:()=>({}),client:{message:{list:async()=>({data:[{type:'idle',outcome:'succeeded'},{type:'assistant',agent:'build',model:model('advanced','low')},{type:'assistant',agent:'plan',model:selection.model},{type:'user',id:'msg_stable',text:'text'}],cursor:{}})}}};
+  const r=await Adapter.prototype.execution.call(adapter,o,now);assert.equal(r.status,'configuration_mismatch');assert.equal(r.observed.agent,'build');
+});
+test('guarded delivery with terminal failure and no assistant configuration must be reviewed',async()=>useStore(async s=>{
+  s.create(spec,now,now-1);s.materialize(now);const o=s.claim(s.history()[0].id,now),sent=s.promote(o.id,o.claim_revision,'sub2api-plus',now,{agent:'plan',model:selection.model});
+  s.finish(o.id,'delivered',now,{remoteId:sent.request_id});s.noteExecution(o.id,{status:'failed',reason:'failed'},now);
+  assert.equal(s.getOccurrence(o.id).configuration_review_required,1);
+}));

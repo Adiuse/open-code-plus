@@ -6,6 +6,7 @@ function validatePort(port){
 }
 export class PortalRegistry {
   #entries=new Map();
+  #pending=new Map();
   constructor(fetcher=globalThis.fetch.bind(globalThis)){this.fetcher=fetcher;}
   list(){return [...this.#entries.values()].map(({id,port,name,access})=>({id,port,name,connected:!!access}));}
   get(id){return this.list().find(a=>a.id===id);}
@@ -33,6 +34,9 @@ export class PortalRegistry {
     const old=this.#entries.get(id);
     if(old&&old.port!==port)throw new Error('Account is already registered at another port; remove it first');
     if([...this.#entries.values()].some(e=>e.port===port&&e.id!==id))throw new Error('Port is already registered to another account');
+    if(this.#pending.has(id)||[...this.#pending.values()].includes(port))throw new Error('Account connection already in progress');
+    this.#pending.set(id,port);
+    try{
     const entry={id,port,name:id,access:null};
     const identity=await this.#request(entry,'/api/portal/identity','GET',undefined,false);
     if(identity.account?.id!==id)throw new Error('Account identity mismatch; token was not sent');
@@ -41,6 +45,7 @@ export class PortalRegistry {
     entry.name=String(login.account.name??id);entry.access=login.access;
     if(old?.access){try{await this.#request(old,'/api/logout','POST',{});}catch{/* Old grant remains bounded by its expiry. */}}
     this.#entries.set(id,entry);return this.get(id);
+    }finally{this.#pending.delete(id);}
   }
   request(id,path,method='GET',data){
     const entry=this.#entries.get(id);if(!entry)throw new Error('Unknown account');

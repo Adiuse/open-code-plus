@@ -7,7 +7,7 @@ let active=null,state=null,projects=[],offset=0,drafts=new Map(),catalogs=new Ma
 const statusNames={scheduled:'در انتظار',queued_busy:'Session مشغول',blocked_usage_limit:'محدودیت مصرف',blocked_unavailable:'سرور در دسترس نیست',blocked_authentication:'نیاز به احراز هویت',blocked_destination:'مقصد نامعتبر',blocked_configuration:'نیاز به بازبینی تنظیمات Session',checking:'بررسی مقصد',configuring:'بررسی و اعمال تنظیمات',dispatching:'در حال ارسال',delivered:'تحویل به OpenCode',delivery_unknown:'تحویل نامشخص؛ ارسال مجدد ممنوع',failed:'ناموفق',missed:'موعد از دست رفته',cancelled:'لغوشده'};
 const notice=(value='')=>{$('notice').textContent=value;};
 const clone=x=>JSON.parse(JSON.stringify(x));
-const selectionText=s=>s?[s.agent??'Agent فعلی',s.model?`${s.model.providerID}/${s.model.id}${s.model.variant?' · '+s.model.variant:''}`:'مدل فعلی'].join(' | '):'تنظیمات فعلی Session';
+const selectionText=s=>s?[s.agent??'Agent فعلی',s.model?`${s.model.providerID}/${s.model.id}${s.model.variant?' · '+s.model.variant+(s.gatewayEffort?' ('+s.gatewayEffort+')':''):''}`:'مدل فعلی'].join(' | '):'تنظیمات فعلی Session';
 const catalogKey=spec=>JSON.stringify([spec.projectId,spec.sessionId]);
 
 function el(tag,props={},children=[]){
@@ -72,12 +72,13 @@ function showLogin(clear=false){
   clearPairing();if(!portalMode){$('portal-pair').hidden=true;$('portal-revoke').hidden=true;}
   state=null;projects=[];catalogs.clear();
   if(clear){drafts.clear();offset=0;}
+  $('cards').replaceChildren();$('history').replaceChildren();
   $('login').hidden=false;$('dashboard').hidden=true;$('account').textContent=active?active:'مدیریت پیام‌های زمان‌بندی‌شدهٔ OpenCode';
   for(const x of ['add','refresh','logout','export'])$(x).hidden=true;
   if(portalMode&&active){const a=portal.get(active);if(a){$('login-form').elements.accountId.value=a.id;$('login-form').elements.port.value=a.port;}}
   saveContext();renderAccounts();
 }
-function handleError(e){if(e.status===401)showLogin();notice(e.message||'خطای ارتباط با سرویس.');}
+function handleError(e){if(e.status===401){if(portalMode&&active)overview.delete(active);showLogin(true);}notice(e.message||'خطای ارتباط با سرویس.');}
 async function exclusive(fn){
   if(busy)return;
   busy=true;$('dashboard').inert=true;for(const b of $('login-form').querySelectorAll('button'))b.disabled=true;renderAccounts();
@@ -118,17 +119,18 @@ function selectionFields(spec,readOnly){
   const models=[['','مدل فعلی'+(current?.model?' · '+current.model.id:'')],...(c?.models??[]).map(m=>[modelKey(m),m.name+' · '+m.id])];
   if(choice.model&&!models.some(m=>m[0]===modelKey(choice.model)))models.push([modelKey(choice.model),choice.model.id+' (تنظیم ذخیره‌شده)']);
   const model=c?.models.find(m=>modelKey(m)===modelKey(choice.model));
-  const variants=[['','پیش‌فرض مدل'],...(model?.variants??[]).map(v=>[v,v])];
+  const variants=[...(model?.defaultAllowed===false?[['','انتخاب سطح استدلال الزامی']]:[['','پیش‌فرض مدل']]),...(model?.variants??[]).map(v=>[v,model.variantEfforts?.find(e=>e.id===v)?v+' · '+model.variantEfforts.find(e=>e.id===v).effort:v])];
   if(choice.model?.variant&&!variants.some(v=>v[0]===choice.model.variant))variants.push([choice.model.variant,choice.model.variant+' (تنظیم ذخیره‌شده)']);
   const update=value=>{if(busy)return;spec.selection=value.agent||value.model?value:null;render();};
   const agent=select(choice.agent??'',agents,v=>update({...choice,agent:v||null}));
-  const modelSelect=select(modelKey(choice.model),models,v=>{const selected=c?.models.find(m=>modelKey(m)===v);update({...choice,model:selected?{providerID:selected.providerID,id:selected.id}:null});});
-  const variant=select(choice.model?.variant??'',variants,v=>{if(!choice.model)return;const {variant:_,...m}=choice.model;update({...choice,model:v?{...m,variant:v}:m});});
+  const modelSelect=select(modelKey(choice.model),models,v=>{const selected=c?.models.find(m=>modelKey(m)===v);const {gatewayEffort:_,...rest}=choice;update({...rest,model:selected?{providerID:selected.providerID,id:selected.id}:null});});
+  const variant=select(choice.model?.variant??'',variants,v=>{if(!choice.model)return;const {variant:_,...m}=choice.model;const {gatewayEffort:__,...rest}=choice;update({...rest,model:v?{...m,variant:v}:m});});
   const policy=select(choice.policy,[['match','فقط اگر تنظیمات Session مطابق باشند (بدون تغییر)'],['apply','اعمال تنظیمات در زمان اجرا، فقط در حالت آزاد']],v=>update({...choice,policy:v}));
   if(readOnly||!c){agent.disabled=true;modelSelect.disabled=true;variant.disabled=true;}else variant.disabled=!choice.model;
   policy.disabled=readOnly||!spec.selection;
   const grid=el('div',{class:'grid'},[label('Agent / Build یا Plan',agent),label('مدل (در Provider همین Session)',modelSelect),label('سطح استدلال (Variant مدل)',variant),label('سیاست تغییر تنظیمات',policy)]);
   const sec=el('section',{class:'selection-fields'},[el('h3',{text:'تنظیمات اجرا'}),grid]);
+  if(c)sec.append(el('p',{class:'muted',text:c.gateway?.mode==='manifest'?'گزینه‌ها با فهرست اعلام‌شدهٔ Gateway همین حساب تطبیق داده شده‌اند.':'گزینه‌ها فقط از OpenCode دریافت شده‌اند؛ پشتیبانی Gateway تأیید نشده است.'}));
   if(!readOnly){sec.append(button('به‌روزرسانی گزینه‌های مقصد',()=>exclusive(()=>loadOptions(spec))));if(choice.policy==='apply'&&spec.selection)sec.append(el('p',{class:'choice-warning',text:'این گزینه اجازهٔ تغییر تنظیمات خود Session را می‌دهد. در صورت تشخیص تداخل، ارسال متوقف می‌شود؛ تغییر انجام‌شده خودکار به حالت قبل بازگردانده نمی‌شود.'}));}
   return sec;
 }
@@ -218,7 +220,7 @@ if(portalMode){
     notice();const list=portal.list().filter(a=>a.connected);
     for(let i=0;i<list.length;i+=3)await Promise.all(list.slice(i,i+3).map(async a=>{
       try{const data=await portal.request(a.id,'/api/overview');accountOverview(a.id,data.schedules);}
-      catch(e){overview.set(a.id,{checkedAt:Date.now(),schedules:[],error:e.message});}
+      catch(e){overview.set(a.id,{checkedAt:Date.now(),schedules:[],error:e.message});if(e.status===401){contexts.delete(a.id);if(active===a.id)showLogin(true);}}
     }));
     renderAccounts();
   });

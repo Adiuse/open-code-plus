@@ -57,7 +57,7 @@ export class Engine {
   }
   async handle(candidate) {
     if (this.stopping) return;
-    const o = this.store.claim(candidate.id, this.clock()); if (!o) return;
+    const o = this.store.claim(candidate.id,this.clock(),!!this.adapter.gateway); if (!o) return;
     const priorHold = this.store.usageHold(o.session, this.clock(), o.provider, o.id);
     if (priorHold) { this.hold(o, priorHold, o.provider); return; }
     let result;
@@ -69,7 +69,8 @@ export class Engine {
     if (providerHold) { this.hold(o, providerHold, result.provider); return; }
     if (this.stopping) { this.store.defer(o.id, 'scheduled', this.clock(), { reason: 'shutdown_before_submit' }); return; }
     let resolved=null;
-    if(o.selection){
+    const guarded=!!o.selection||!!this.adapter.gateway;
+    if(guarded){
       let plan;
       try{plan=await this.adapter.planSelection(o);}
       catch(e){
@@ -99,7 +100,7 @@ export class Engine {
     }
     // Transaction rechecks enabled, deletion, revision and claim after awaited verification.
     const sending = this.store.promote(o.id, o.claim_revision, result.provider, this.clock(),resolved);
-    if (!sending) { if(o.selection)this.store.blockConfiguration(o.id,'schedule_changed_during_configuration',this.clock());else this.store.defer(o.id, 'scheduled', this.clock(), { reason: 'changed_before_submit' }); return; }
+    if (!sending) { if(guarded)this.store.blockConfiguration(o.id,'schedule_changed_during_configuration',this.clock());else this.store.defer(o.id, 'scheduled', this.clock(), { reason: 'changed_before_submit' }); return; }
     let remoteId;
     try { remoteId = await this.adapter.submit(sending); } catch (e) {
       const rejection = confirmedRejection(e);
@@ -121,7 +122,7 @@ export class Engine {
       if (this.retentionDays > 0 && now - this.lastRetention >= 86400000) {
         this.lastRetention = now; this.store.redactTerminalBefore(now - this.retentionDays * 86400000);
       }
-      const candidates = this.store.candidates(now, this.batch);
+      const candidates = this.store.candidates(now,this.batch,!!this.adapter.gateway);
       for (let i = 0; i < candidates.length && !this.stopping; i += this.concurrency) {
         const results=await Promise.allSettled(candidates.slice(i, i + this.concurrency).map(o => this.handle(o)));
         const failure=results.find(r=>r.status==='rejected');if(failure)throw failure.reason;

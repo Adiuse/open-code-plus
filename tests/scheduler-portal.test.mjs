@@ -18,7 +18,7 @@ async function account(id,token,allowed=portalPort){
     catalog:async()=>({current:{agent:'build',model:{providerID:'sub2api-plus',id:'base'}},agents:[{id:'plan',name:'Plan'}],models:[{providerID:'sub2api-plus',id:'advanced',name:'Advanced',variants:['high']}]})};
   const server=createHttp({store,adapter,account:{id,name:id},token,port,portalPort:allowed,clock:()=>clock});
   await new Promise((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok);});
-  return {id,port,base:`http://127.0.0.1:${port}`,token,store,validated,setClock:v=>{clock=v;},close:async()=>{await new Promise(r=>server.close(r));store.close();}};
+  return {id,port,adapter,base:`http://127.0.0.1:${port}`,token,store,validated,setClock:v=>{clock=v;},close:async()=>{await new Promise(r=>server.close(r));store.close();}};
 }
 async function request(a,path,{method='GET',originValue=origin,access,data,headers={}}={}){
   return fetch(a.base+path,{method,headers:{...(originValue?{Origin:originValue}:{}),...(access?{Authorization:'Bearer '+access}:{}),...(data!==undefined?{'Content-Type':'application/json'}:{}),...headers},body:data===undefined?undefined:JSON.stringify(data),redirect:'error'});
@@ -121,4 +121,67 @@ test('pairing codes expire, are local-only and account owner can revoke all gran
     assert.equal((await request(a,'/api/state',{access})).status,401);assert.equal((await request(a,'/api/portal/login',{method:'POST',data:{accountId:a.id,token:unused.code}})).status,401);
     assert.equal(a.store.list().length,1);
   }finally{await a.close();}
+});
+function barrier(){let entered,release;const started=new Promise(r=>entered=r),wait=new Promise(r=>release=r);return {started,release,block:async()=>{entered();await wait;}};}
+test('owner revocation during asynchronous destination verification prevents portal create or edit commit',async()=>{
+  const a=await account('account-a','a'.repeat(64));
+  try{
+    const paired=await pair(a),login=await request(a,'/api/portal/login',{method:'POST',data:{accountId:a.id,token:paired.code}}),{access}=await login.json();
+    const progress=barrier();a.adapter.validateSelection=progress.block;
+    const pending=request(a,'/api/schedules',{method:'POST',access,data:spec});
+    await progress.started;
+    assert.equal((await request(a,'/api/portal/revoke',{method:'POST',originValue:a.base,data:{},headers:{cookie:paired.cookie}})).status,200);
+    progress.release();assert.equal((await pending).status,401);assert.equal(a.store.list().length,0);
+  }finally{await a.close();}
+});
+test('grant expiry during asynchronous catalog lookup withholds account data',async()=>{
+  const a=await account('account-a','a'.repeat(64));
+  try{
+    const login=await request(a,'/api/portal/login',{method:'POST',data:{accountId:a.id,token:(await pair(a)).code}}),{access}=await login.json();
+    const progress=barrier();a.adapter.catalog=async()=>{await progress.block();return {secret:'must-not-return'};};
+    const pending=request(a,'/api/options?project=project-a&session=ses_example',{access});
+    await progress.started;a.setClock(now+8*3600000);progress.release();
+    const r=await pending;assert.equal(r.status,401);assert.ok(!(await r.text()).includes('must-not-return'));
+  }finally{await a.close();}
+});
+test('strict validation saves server-pinned effort and rejects spoofed pin without changing prior schedule',async()=>{
+  const a=await account('account-a','a'.repeat(64));
+  try{
+    const login=await request(a,'/api/portal/login',{method:'POST',data:{accountId:a.id,token:(await pair(a)).code}}),{access}=await login.json();
+    a.adapter.gateway={};a.adapter.validateSelection=async(p,s,v)=>{if(v?.gatewayEffort&&v.gatewayEffort!=='high')throw new Error('Invalid gateway effort');return v?{...v,gatewayEffort:'high'}:null;};
+    const r=await request(a,'/api/schedules',{method:'POST',access,data:spec});assert.equal(r.status,201);const row=await r.json();assert.equal(row.spec.selection.gatewayEffort,'high');
+    const invalid=await request(a,'/api/schedules/'+row.id,{method:'PUT',access,data:{...spec,revision:row.revision,selection:{...selection,gatewayEffort:'low'}}});assert.equal(invalid.status,400);assert.equal(a.store.get(row.id).spec.selection.gatewayEffort,'high');
+  }finally{await a.close();}
+});
+test('concurrent enrollment reserves ID and port before sending any competing pairing code',async()=>{
+  const a=await account('account-a','a'.repeat(64)),progress=barrier();let requests=0;
+  const portal=new PortalRegistry(async(url,init)=>{requests++;if(new URL(url).pathname==='/api/portal/identity')await progress.block();return fetch(url,{...init,headers:{...init.headers,Origin:origin}});});
+  try{
+    const one=portal.connect(a.id,a.port,(await pair(a)).code);await progress.started;
+    await assert.rejects(portal.connect('account-b',a.port,'f'.repeat(64)),/already in progress/);
+    await assert.rejects(portal.connect(a.id,a.port,'f'.repeat(64)),/already in progress/);
+    assert.equal(requests,1);progress.release();await one;assert.equal(portal.list().length,1);assert.equal(requests,2);
+  }finally{progress.release();await a.close();}
+});
+test('three accounts, multiple independent Session schedules and distinct Agent/model/variant selections',async()=>{
+  const accounts=await Promise.all([account('account-a','a'.repeat(64)),account('account-b','b'.repeat(64)),account('account-c','c'.repeat(64))]);
+  const portal=new PortalRegistry((url,init)=>fetch(url,{...init,headers:{...init.headers,Origin:origin}}));
+  try{
+    for(let i=0;i<accounts.length;i++){
+      const a=accounts[i],count=[4,3,5][i]; const sessions=Array.from({length:count},(_,j)=>({id:'ses_'+j,title:'Session '+j}));
+      a.adapter.list=async()=>[{id:'project-a',name:a.id,sessions}];
+      a.adapter.verify=async(p,s)=>{if(p!=='project-a'||!sessions.some(x=>x.id===s))throw new Error('Destination is invalid');};
+      a.adapter.validateSelection=async(p,s,v)=>{if(v.model.id!==a.id+'-model')throw new Error('Invalid model');};
+      await portal.connect(a.id,a.port,(await pair(a)).code);
+      assert.equal((await portal.request(a.id,'/api/sessions')).projects[0].sessions.length,count);
+      for(let j=0;j<sessions.length;j++){
+        const chosen={agent:j%2?'build':'plan',model:{providerID:'sub2api-plus',id:a.id+'-model',variant:j%2?'low':'high'},policy:'apply'};
+        for(let k=0;k<2;k++)await portal.request(a.id,'/api/schedules','POST',{...spec,sessionId:sessions[j].id,message:a.id+' '+j+' '+k,selection:chosen});
+      }
+      assert.equal(a.store.list().length,2*count);
+      assert.ok(a.store.list().every(s=>s.spec.selection.model.id===a.id+'-model'&&s.spec.message.startsWith(a.id)));
+    }
+    await assert.rejects(portal.request(accounts[0].id,'/api/schedules','POST',{...spec,sessionId:'ses_4'}),/Destination/);
+    assert.deepEqual(accounts.map(a=>a.store.list().length),[8,6,10]);
+  }finally{await Promise.all(accounts.map(a=>a.close()));}
 });
