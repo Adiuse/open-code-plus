@@ -1,11 +1,12 @@
 import {request} from 'node:http';
-import {lstat,readdir,mkdir,open,unlink,rename} from 'node:fs/promises';
+import {lstat,readdir,mkdir,open,unlink} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {random,validAccount,validKey,validPort,derive,seal,unseal,parseInvitation,MAX_WIRE} from './native-crypto.mjs';
 const owner=()=>process.getuid();
-const bad=()=>new Error('Unsafe or invalid Scheduler connection');
+export class NativeError extends Error{constructor(kind,message,status){super(message);this.kind=kind;this.status=status;}}
+const bad=()=>new NativeError('connection','Unsafe or invalid Scheduler connection');
 async function privateDir(path){const s=await lstat(path);if(!s.isDirectory()||s.uid!==owner()||(s.mode&0o077)!==0)throw bad();}
 async function readPrivate(path){
   let f;try{f=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);}catch(e){if(e.code==='ELOOP')throw bad();throw e;}
@@ -16,19 +17,19 @@ function post(target,path,data,signal){
     const payload=JSON.stringify(data);if(Buffer.byteLength(payload)>MAX_WIRE)return reject(new Error('Request too large'));
     const req=request({...target,path,method:'POST',agent:false,signal,headers:{'Content-Type':'application/json','Content-Length':Buffer.byteLength(payload)}},res=>{
       const chunks=[];let n=0;res.on('data',c=>{n+=c.length;if(n>MAX_WIRE)req.destroy(new Error('Response too large'));else chunks.push(c);});
-      res.on('error',reject);res.on('end',()=>{try{const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(res.statusCode!==200){const e=new Error(res.statusCode===401?'Connection rejected or revoked':typeof value.error==='string'?value.error:'Scheduler request failed');e.status=res.statusCode;throw e;}resolve(value);}catch(e){reject(e);}});
+      res.on('error',reject);res.on('end',()=>{try{const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(res.statusCode!==200){const e=new NativeError('connection',res.statusCode===401?'Connection rejected or revoked':'Scheduler connection could not be verified',res.statusCode);throw e;}resolve(value);}catch(e){reject(e);}});
     });
     const timer=setTimeout(()=>req.destroy(new Error('Scheduler service timed out')),90000);timer.unref?.();req.on('close',()=>clearTimeout(timer));req.on('error',reject);req.end(payload);
   });
 }
 const rpcPath='/api/native/rpc';
 const remote=port=>({hostname:'127.0.0.1',port});
-const ops=new Set(['state','overview','sessions','options','create','replace','setEnabled','remove','resolve']);
+const ops=new Set(['state','overview','history','sessions','options','create','replace','setEnabled','remove','resolve']);
 export class NativeClient {
   /** @param {{home?:string,accountId?:string}} [options] */
   constructor({home=homedir(),accountId}={}){
     if(accountId!==undefined&&!validAccount(accountId))throw new Error('Invalid configured accountId');
-    this.root=join(home,'.local/state/opencode-orchestrator');this.configured=accountId;this.links=join(this.root,'.desktop-links');this.enrolling=new Set();
+    this.root=join(home,'.local/state/opencode-orchestrator');this.configured=accountId;this.links=join(this.root,'.desktop-links');this.enrolling=new Set();this.names=new Map();
   }
   async localId(){
     if(this.configured)return this.configured;
@@ -57,7 +58,7 @@ export class NativeClient {
     const r=await post(remote(link.port),owner?'/api/native/owner':rpcPath,{account:link.account,id:link.id,box},signal);
     const decoded=unseal(link.key,owner?'owner-response':'response',link.account,link.id,r.box);
     if(decoded.account?.id!==link.account||decoded.request!==requestId)throw bad();
-    if(decoded.error){const e=new Error(decoded.error);e.status=decoded.status;throw e;}return decoded.value;
+    if(decoded.error){throw new NativeError(decoded.status===401?'authorization':'validation',decoded.error,decoded.status);}return decoded.value;
   }
   async rpc(account,op,input={},signal){
     if(!validAccount(account)||!ops.has(op))throw bad();
@@ -67,7 +68,7 @@ export class NativeClient {
   async accounts(signal){
     const list=[],id=await this.localId();
     if(id){try{const r=await this.local(id,'identity',{},signal);list.push({...r.account,local:true,port:r.port,online:true});}catch{list.push({id,name:id,local:true,online:false});}}
-    for(const account of await this.linkIds()){if(account===id)continue;try{const l=await this.link(account);list.push({id:account,name:l.name,port:l.port,local:false});}catch{list.push({id:account,name:account,local:false,online:false});}}
+    for(const account of await this.linkIds()){if(account===id)continue;try{const l=await this.link(account);list.push({id:account,name:this.names.get(account)??l.name,port:l.port,local:false});}catch{list.push({id:account,name:account,local:false,online:false});}}
     return list;
   }
   async ownerAction(op,input,signal){
@@ -84,21 +85,24 @@ export class NativeClient {
       const path=join(this.links,account+'.json'),f=await open(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
       const link=random(),key=derive(secret,account,link);let saved=false;
       try{
-        await f.writeFile(JSON.stringify({account,port,id:link,key,name:account}));await f.sync();saved=true;
+        await f.writeFile(JSON.stringify({account,port,id:link,key,name:account}));await f.sync();
+        const dir=await open(this.links,constants.O_RDONLY|constants.O_DIRECTORY);try{await dir.sync();}finally{await dir.close();}saved=true;
         const r=await post(remote(port),'/api/native/enroll',{account,id,box:seal(secret,'enroll',account,id,{link})},signal);
         const v=unseal(key,'enrolled',account,link,r.box);
         if(v.account?.id!==account||v.link!==link||typeof v.account.name!=='string')throw bad();
-        // The credential is already durable; publish the authenticated display name atomically.
-        const tmp=join(this.links,'.link-'+random());
-        try{const nf=await open(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);try{await nf.writeFile(JSON.stringify({account,port,id:link,key,name:v.account.name}));await nf.sync();}finally{await nf.close();}await rename(tmp,path);}catch{await unlink(tmp).catch(()=>{});}
+        // Never replace a link file after enrollment: another Desktop process may have forgotten it.
+        // Authenticated display names can be refreshed without mutating persistent credentials.
+        this.names.set(account,v.account.name);
         return {id:account,name:v.account.name,local:false,port};
-      }catch(e){if(saved){throw new Error('Connection rejected or outcome unknown; refresh accounts, then verify or forget the saved connection.')}throw e;}
+      }catch(e){if(saved){throw new NativeError('connection','Connection rejected or outcome unknown; refresh accounts, then verify or forget the saved connection.')}throw e;}
       finally{await f.close();if(!saved)await unlink(path);}
     }finally{this.enrolling.delete(account);}
   }
   async disconnect(account,forget,signal){
     if(!validAccount(account)||account===await this.localId()||this.enrolling.has(account))throw bad();
-    this.enrolling.add(account);try{await privateDir(this.links);if(!forget)await this.encrypted(await this.link(account),'disconnect',{},signal);
-      await unlink(join(this.links,account+'.json'));return {ok:true};}finally{this.enrolling.delete(account);}
+    this.enrolling.add(account);try{await privateDir(this.links);const path=join(this.links,account+'.json');
+      if(!forget){const credential=await this.link(account);await this.encrypted(credential,'disconnect',{},signal);
+        const current=await this.link(account);if(current.id!==credential.id)throw new NativeError('connection','Connection changed; refresh accounts before removing it.');}
+      await unlink(path);this.names.delete(account);return {ok:true};}finally{this.enrolling.delete(account);}
   }
 }

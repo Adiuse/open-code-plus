@@ -117,3 +117,34 @@ test('revoked link cannot read catalog after in-flight discovery and cannot use 
   const pending=a.client.rpc('bb','options',{project:'proj',session:'ses_1'});const rejection=assert.rejects(pending,/revoked|expired/);await inflight;
   const [link]=(await b.client.ownerAction('links',{})).links;await b.client.ownerAction('revoke',{id:link.id});release();await rejection;
 });
+test('identical creation recovers after due time and catalog outage, with no second validation or duplicate',async t=>{
+  const f=await fixture(t),a=await f.make('aa'),id=randomUUID(),request={spec:spec(),creationId:id};
+  const first=await a.client.rpc('aa','create',request);
+  a.adapter.verify=async()=>{throw new Error('Destination is unavailable');};
+  // Keep the crypto wall clock intact; advance only the API clock using a direct dispatch.
+  const {createSchedulerApi}=await import('../scheduler/api.mjs');
+  const dispatch=createSchedulerApi({store:a.store,adapter:a.adapter,account:{id:'aa',name:'A'},clock:()=>Date.UTC(2100,0,1)});
+  const replay=await dispatch('create',{creationId:id,spec:Object.fromEntries(Object.entries(request.spec).reverse())},()=>{});
+  assert.equal(first.id,replay.id);assert.equal(a.store.list().length,1);
+  await assert.rejects(dispatch('create',{creationId:id,spec:{...request.spec,message:'different'}},()=>{}),/Schedule already exists/);
+  await assert.rejects(dispatch('create',request,()=>{throw new Error('revoked');}),/revoked/);
+  a.store.setEnabled(id,1,false,Date.now());
+  await assert.rejects(dispatch('create',request,()=>{}),/Schedule already exists/);
+});
+test('keyset schedule paging survives deletion before cursor; overview summary and history remain scoped',async t=>{
+  const f=await fixture(t),a=await f.make('aa');
+  for(let n=0;n<12;n++)await a.client.rpc('aa','create',{spec:spec(n%4+1),creationId:randomUUID()});
+  const all=await a.client.rpc('aa','state'),first=await a.client.rpc('aa','state',{scheduleLimit:5,includeHistory:false});
+  assert.equal(first.summary.total,12);assert.equal(first.summary.active,12);assert.ok(first.nextScheduleCursor);
+  const descending=await a.client.rpc('aa','state',{scheduleLimit:5,newestFirst:true,includeHistory:false});
+  assert.deepEqual(descending.schedules.map(r=>r.id),all.schedules.slice().reverse().slice(0,5).map(r=>r.id));
+  const descendingNext=await a.client.rpc('aa','state',{scheduleLimit:5,newestFirst:true,scheduleCursor:descending.nextScheduleCursor,includeHistory:false});
+  assert.deepEqual(descendingNext.schedules.map(r=>r.id),all.schedules.slice().reverse().slice(5,10).map(r=>r.id));
+  await a.client.rpc('aa','remove',{id:first.schedules[0].id,revision:1});
+  const second=await a.client.rpc('aa','state',{scheduleLimit:5,scheduleCursor:first.nextScheduleCursor,includeHistory:false});
+  const third=await a.client.rpc('aa','state',{scheduleLimit:5,scheduleCursor:second.nextScheduleCursor,includeHistory:false});
+  assert.deepEqual([...second.schedules,...third.schedules].map(r=>r.id),all.schedules.slice(5).map(r=>r.id));
+  const overview=await a.client.rpc('aa','overview',{summaryOnly:true});assert.equal(overview.summary.total,11);assert.deepEqual(overview.schedules,[]);
+  assert.equal((await a.client.rpc('aa','history',{offset:0})).account.id,'aa');
+  await assert.rejects(a.client.rpc('aa','state',{scheduleLimit:5,scheduleCursor:{created:0,id:'bad'}}),/Invalid schedule ID/);
+});

@@ -18,7 +18,8 @@ export function unseal(key,kind,account,id,box){
   return JSON.parse(Buffer.concat([d.update(Buffer.from(box.data,'base64')),d.final()]).toString('utf8'));
 }
 export function parseInvitation(code){
-  const [version,account,rawPort,id,secret,...extra]=String(code).trim().split('.'),port=Number(rawPort);
+  if(typeof code!=='string'||code.length>256)throw new Error('Invalid invitation');
+  const [version,account,rawPort,id,secret,...extra]=code.trim().split('.'),port=Number(rawPort);
   if(version!=='ocs1'||extra.length||!validAccount(account)||!validPort(port)||String(port)!==rawPort||!validKey(id)||!validKey(secret))throw new Error('Invalid invitation');
   return {account,port,id,secret};
 }
