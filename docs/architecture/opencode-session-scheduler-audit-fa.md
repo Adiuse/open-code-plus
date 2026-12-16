@@ -173,3 +173,7 @@
 | L16 | revoke/expiry portal در محیط Desktop چند حساب، و interleaving کاربر واقعی | بدون commit پس از revoke، بدون نمایش دادهٔ حساب منقضی، background مستقل؛ بررسی پنجرهٔ race خارجی و ثبت نتیجه |
 
 **محدودیت صریح:** group-scoped manifest (حتی local fallback) تضمین نمی‌کند Browser Agent واقعاً effort را اعمال کرده یا API-key group فقط یک upstream دارد. نتیجهٔ عملیاتی L01–L16 باز است. سه endpoint جدا در SDK نیازمند قفل اتمیک سمت سرور برای تضمین مطلق عدم تداخل با User/Bridge هستند. هیچ تغییری در مخزن Gateway داده نشده و هیچ حساب یا اعتبارنامهٔ واقعی در این محیط استفاده نشده است.
+
+## ممیزی تکمیلی Desktop
+
+مسیر launcher و الزام توکن دستی مرورگر در توسعهٔ جدید جایگزین شده‌اند؛ آزمون‌های قبلی همچنان به عنوان regression معتبرند. نتیجهٔ بندبه‌بند ۵۰ الزام Native Desktop، قرارداد احراز هویت و پذیرش‌های live باز: [ماتریس Desktop](opencode-session-scheduler-desktop-fa.md).
