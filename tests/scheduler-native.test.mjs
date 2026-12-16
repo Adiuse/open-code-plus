@@ -148,3 +148,19 @@ test('keyset schedule paging survives deletion before cursor; overview summary a
   assert.equal((await a.client.rpc('aa','history',{offset:0})).account.id,'aa');
   await assert.rejects(a.client.rpc('aa','state',{scheduleLimit:5,scheduleCursor:{created:0,id:'bad'}}),/Invalid schedule ID/);
 });
+test('owner-only terminal invitation links a second account without a second Desktop and survives restart',{skip:process.getuid?.()===0},async t=>{
+  const {execFile}=await import('node:child_process');
+  const {promisify}=await import('node:util');
+  const run=promisify(execFile),f=await fixture(t),a=await f.make('aa'),b=await f.make('bb');
+  assert.deepEqual((await a.client.accounts()).map(x=>x.id),['aa']);
+  const safeEnv=home=>({...process.env,HOME:home});
+  await assert.rejects(run(process.execPath,['scheduler/native-invite.mjs','bb'],{env:safeEnv(a.home)}),e=>!e.stdout&&e.stderr.includes('Cannot create an invitation'));
+  const {stdout,stderr}=await run(process.execPath,['scheduler/native-invite.mjs','bb'],{env:safeEnv(b.home)});
+  assert.equal(stderr,'');assert.equal(stdout.trim().split('\n').length,1);const code=stdout.trim();
+  assert.equal(parseInvitation(code).account,'bb');
+  await a.client.connect(code);
+  const restarted=new NativeClient({home:a.home,accountId:'aa'});
+  assert.deepEqual((await restarted.accounts()).map(x=>x.id).sort(),['aa','bb']);
+  assert.equal((await restarted.rpc('bb','sessions')).projects[0].sessions.length,4);
+  assert.equal((await b.client.ownerAction('links',{})).links.length,1);
+});

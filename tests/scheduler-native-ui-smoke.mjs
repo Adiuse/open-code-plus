@@ -20,10 +20,10 @@ const registrations=new Map(),calls=[],accounts=['aa','bb','cc'].map(id=>({id,na
 const success=value=>({ok:true,value}),failure=(kind,message)=>({ok:false,error:{kind,message}});
 const summary=id=>({total:records[id].length,active:records[id].filter(r=>r.enabled).length,pending:0,nextDue:records[id].find(r=>r.enabled)?.next_due??null});
 const state=(id,input)=>{const ordered=[...records[id]].sort((a,b)=>b.created-a.created||b.id.localeCompare(a.id));const index=input.scheduleCursor?ordered.findIndex(r=>r.id===input.scheduleCursor.id)+1:0,rows=ordered.slice(index,index+5),more=index+5<ordered.length;return {account:{id,name:'Account '+id},schedules:structuredClone(rows),summary:summary(id),limits:{maxMessageBytes:65536},nextScheduleCursor:more?{created:rows.at(-1).created,id:rows.at(-1).id}:null,moreSchedules:more};};
-let offline='',loseSave=false,creationId,invitationFailure=false,clipboard='';
+let offline='',loseSave=false,creationId,invitationFailure=false,clipboard='',linkedIds=['aa'];
 const api={
-  accounts:async()=>success(accounts),
-  rpc:async v=>{calls.push(v);const {account:id,op,input}=v;assert.ok(accounts.some(a=>a.id===id));if(offline===id)return failure('connection','Scheduler service unavailable');
+  accounts:async()=>success(accounts.filter(a=>linkedIds.includes(a.id))),
+  rpc:async v=>{calls.push(v);const {account:id,op,input}=v;assert.ok(linkedIds.includes(id),'UI requested an account without a grant');if(offline===id)return failure('connection','Scheduler service unavailable');
     switch(op){
     case 'state':return success(state(id,input));
     case 'overview':return success({account:{id,name:'Account '+id},summary:summary(id)});
@@ -37,7 +37,7 @@ const api={
     case 'resolve':assert.equal(input.action,'abandon');return success({ok:true});
     default:throw Error('Unexpected '+op);
   }},
-  owner:async()=>invitationFailure?failure('connection','Owner unavailable'):success({links:[]}),connect:async()=>failure('connection','Invalid invitation'),disconnect:async()=>success({ok:true})
+  owner:async()=>invitationFailure?failure('connection','Owner unavailable'):success({links:[]}),connect:async code=>{const target=accounts.find(a=>!a.local&&code==='mock-invite-'+a.id&&!linkedIds.includes(a.id));if(!target)return failure('connection','Invalid invitation');linkedIds.push(target.id);return success(target);},disconnect:async({account})=>{linkedIds=linkedIds.filter(id=>id!==account);return success({ok:true});}
 };
 const session={id:'ses_shared',server:{id:'sidecar',url:'http://127.0.0.1:49374'},key:'sidecar\nses_shared'};
 let target,settings,ipcId;
@@ -67,7 +67,17 @@ function snapshot(name){
   writeFileSync(resolve(process.env.UI_SNAPSHOT_DIR,name+'.html'),'<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#1f2023;color:#e5e5e5;font:13px system-ui}body{--background-base:#1f2023;--surface-base:#282a2d;--surface-raised-base:#34363a;--text-base:#e5e5e5;--text-weak:#b0b0b4;--surface-interactive-base:#416da9;--text-on-interactive-base:white;--border-weak-base:#43454a}'+registrations.get(sdk.Style)[0]+'</style>'+node.outerHTML);
 }
 try{
-  await tick();assert.match(document.body.textContent,/Account aa/);
+  await tick();assert.match(document.body.textContent,/Account aa/);assert.equal(field('Destination account').value,'aa','Initial account auto-selection must be visible');
+  assert.deepEqual([...field('Destination account').options].map(o=>o.value),['','aa']);
+  // A second SDK server cannot be managed until its owner enrolls the Scheduler.
+  // Exercise explicit one-time linkage from the native UI, not pre-seeded accounts.
+  for(const id of ['bb','cc']){
+    await click('+ Connect account');await enter('One-time invitation','mock-invite-'+id);await click('Connect account');
+    assert.equal(field('Destination account').value,id);assert.ok([...field('Destination account').options].some(o=>o.value===id));
+    assert.ok(calls.some(v=>v.account===id&&v.op==='sessions'));
+  }
+  await choose('Destination account','aa');assert.equal(field('Destination account').value,'aa');
+  await click('Refresh');assert.equal(field('Destination account').value,'aa','Refresh replaces option objects but keeps the account');
   await click('+ Add schedule');
   // Composer prefill must match both account-owned server URL and the unique registered Session.
   assert.equal(field('Project').value,'proj');assert.equal(field('Session').value,'ses_shared');
@@ -75,13 +85,13 @@ try{
   assert.ok(![...field('Agent / mode').options].some(o=>o.value==='foreign'));
   await choose('Agent / mode','plan');await choose('Model',JSON.stringify(['sub2api-plus','gpt']));
   assert.ok(button('Save schedule').disabled);
-  await choose('Reasoning variant','high');await enter('Message','Continue aa');
+  await choose('Reasoning variant','high');assert.equal(field('Agent / mode').value,'plan');assert.equal(field('Model').value,JSON.stringify(['sub2api-plus','gpt']));assert.equal(field('Reasoning variant').value,'high');await enter('Message','Continue aa');
   snapshot('editor');
   // Same-looking Session ID in another account cannot be prefilled.
-  await choose('Destination account','bb');assert.equal(document.querySelectorAll('textarea').length,0);
+  await choose('Destination account','bb');assert.equal(field('Destination account').value,'bb','Async refresh must not visually reset account selection');assert.equal(document.querySelectorAll('textarea').length,0);
   await click('+ Add schedule');assert.equal(field('Session').value,'');await choose('Project','proj');await choose('Session','ses_shared');await enter('Message','Continue bb');
   await click('Save schedule');assert.equal(records.bb.length,1);assert.equal(records.aa.length,0);
-  await choose('Destination account','aa');assert.equal(field('Message').value,'Continue aa');await click('Load live options');
+  await choose('Destination account','aa');assert.equal(field('Destination account').value,'aa');assert.equal(field('Message').value,'Continue aa');await click('Load live options');
   // The actual mutation commits, but the reply is lost. No duplicate or disappearing draft.
   loseSave=true;await click('Save schedule');assert.equal(records.aa.length,1);assert.equal(document.querySelectorAll('textarea').length,0);
   await click('Reconnect / refresh');assert.equal(field('Message').value,'Continue aa');assert.ok(field('Message').closest('fieldset').disabled);assert.match(document.body.textContent,/previous save may already have succeeded/);
@@ -101,7 +111,7 @@ try{
   await click('History');assert.match(document.body.textContent,/Delivery uncertain/);assert.ok(![...document.querySelectorAll('button')].some(b=>b.textContent.includes('retry unsent')));await click('Abandon occurrence (no resend)');await click('Confirm');
   snapshot('history');
   assert.ok(!document.querySelector('iframe'));assert.ok(!document.querySelector('a[target="_blank"]'));
-  console.log('PASS: native registration, exact server prefill, cross-account isolation, uncertain-save retry, CRUD, copy/reset, unrelated account failure, keyset paging/filter/export, history and confirmation');
+  console.log('PASS: native registration, controlled selection, explicit multi-account linking, exact server prefill, cross-account isolation, uncertain-save retry, CRUD, copy/reset, unrelated account failure, keyset paging/filter/export, history and confirmation');
 }finally{dispose();}
 // The other native contribution (Settings) must also render, independent of the
 // session route. Exercise a render error and recovery on the actual compiled bundle.
