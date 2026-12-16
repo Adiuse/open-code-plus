@@ -48,6 +48,8 @@ registrations.get(sdk.ComposerPill)[0].show({session}).run();assert.equal(target
 registrations.get(sdk.Command)[1].run();assert.equal(settings,'opencode-session-scheduler');
 const pane=registrations.get(sdk.Panel)[0];
 assert.equal(pane.list({open:[],session})[0].id,'scheduler');
+assert.equal(pane.list({open:[],session})[0],pane.list({open:['scheduler'],session})[0]);
+assert.match(registrations.get(sdk.Style)[0],/width:100%; min-width:0; max-width:1100px; flex:1 1 auto/);
 const dispose=render(()=>pane.render({session}),document.getElementById('mount'));
 const tick=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setTimeout(r,0));};
 const find=(selector,predicate)=>{const e=[...document.querySelectorAll(selector)].find(predicate);assert.ok(e,'Missing '+selector+' '+document.body.textContent.slice(0,800));return e;};
@@ -100,7 +102,22 @@ try{
   snapshot('history');
   assert.ok(!document.querySelector('iframe'));assert.ok(!document.querySelector('a[target="_blank"]'));
   console.log('PASS: native registration, exact server prefill, cross-account isolation, uncertain-save retry, CRUD, copy/reset, unrelated account failure, keyset paging/filter/export, history and confirmation');
-}finally{dispose();dom.window.close();}
+}finally{dispose();}
+// The other native contribution (Settings) must also render, independent of the
+// session route. Exercise a render error and recovery on the actual compiled bundle.
+const settingsPage=registrations.get(sdk.SettingsPage)[0];
+const NativeAbort=globalThis.AbortController;
+let disposeSettings;
+try{
+  globalThis.AbortController=class {constructor(){throw new ReferenceError('AbortController is not defined');}};
+  disposeSettings=render(()=>settingsPage.render({}),document.getElementById('mount'));
+  await tick();assert.match(document.body.textContent,/Scheduler interface could not render/);
+  assert.match(document.body.textContent,/ReferenceError: AbortController is not defined/);
+  globalThis.AbortController=NativeAbort;
+  await click('Retry view');assert.match(document.body.textContent,/Account aa/);
+  await click('+ Add schedule');assert.equal(field('Session').value,'');
+  console.log('PASS: native Settings contribution, visible renderer error boundary and retry');
+}finally{globalThis.AbortController=NativeAbort;disposeSettings?.();dom.window.close();}
 
 // Exercise the compiled main registration against the real encrypted local HTTP service,
 // with a temporary account home and a simulated SDK IPC caller (not Electron).

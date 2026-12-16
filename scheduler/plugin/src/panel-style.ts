@@ -8,7 +8,10 @@ export const css=`
   --sc-good:var(--text-success-base,#80bd9d); --sc-warn:var(--text-warning-base,#dfb879);
   --sc-danger:var(--text-critical-base,#ec9898);
   font:inherit; font-size:13px; line-height:1.45; color:var(--sc-text);
-  height:100%; min-height:0; max-width:1100px; margin:auto; overflow:auto;
+  /* Inline-size containment has zero intrinsic width. Explicitly fill the
+     host's flex/centred wrapper, rather than relying on intrinsic sizing. */
+  display:block; width:100%; min-width:0; max-width:1100px; flex:1 1 auto; align-self:stretch;
+  height:100%; min-height:0; margin:0 auto; overflow:auto;
   scrollbar-width:thin; box-sizing:border-box; container-type:inline-size;
 }
 .ocs-native *, .ocs-native *::before,.ocs-native *::after{box-sizing:border-box;min-width:0}

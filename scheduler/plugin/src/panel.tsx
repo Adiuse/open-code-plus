@@ -37,7 +37,7 @@ function Select(p:{value:string;options:{value:string;label:string}[];change:(v:
 function Chip(p:{label:string;tone?:string}){return <span class={'sc-chip sc-'+(p.tone??'neutral')}><span class="sc-dot" aria-hidden="true"/>{p.label}</span>;}
 function Empty(p:{title:string;message:string;children?:JSX.Element}){return <div class="sc-empty"><h3>{p.title}</h3><p class="sc-muted">{p.message}</p>{p.children}</div>;}
 function Metrics(p:{summary:Summary}){return <div class="sc-metrics"><div class="sc-metric"><span class="sc-muted">Active</span><strong>{p.summary.active}</strong></div><div class="sc-metric"><span class="sc-muted">Pending</span><strong>{p.summary.pending}</strong></div><div class="sc-metric"><span class="sc-muted">Saved</span><strong>{p.summary.total}</strong></div></div>;}
-export function SchedulerPanel(p:{api:Api;copy:(text:string)=>Promise<void>;currentSession?:()=>{id:string;url:string}}){
+export function SchedulerPanel(p:{api:Api;copy:(text:string)=>Promise<void>;currentSession?:()=>{id:string;url:string}|undefined}){
   const controller=new AbortController(),opts={signal:controller.signal};
   const [accounts,setAccounts]=createSignal<Account[]>([]),[active,setActive]=createSignal(''),[state,setState]=createSignal<State|null>(null);
   const [projects,setProjects]=createSignal<Project[]>([]),[serverUrl,setServerUrl]=createSignal<string|null>(null),[drafts,setDrafts]=createSignal<Draft[]>([]),[catalogs,setCatalogs]=createSignal<Record<string,Catalog>>({});
@@ -96,7 +96,7 @@ export function SchedulerPanel(p:{api:Api;copy:(text:string)=>Promise<void>;curr
       else{const r=await rpc<{account:{id:string;name:string};summary:Summary}>(id,'overview',{summaryOnly:true});validAccountResponse(id,r);if(valid()){markOnline(id,r.account.name,r.summary);setState(old=>old?{...old,summary:r.summary}:old);}}
     }catch(e){if(valid())fail(e,id);}finally{polling=false;}
   },20000);onCleanup(()=>clearInterval(poll));
-  const currentTarget=createMemo(()=>{const s=p.currentSession?.(),remote=origin(serverUrl());if(!s||!remote||origin(s.url)!==remote)return null;const matches=projects().filter(x=>x.sessions.some(v=>v.id===s.id));if(matches.length!==1)return null;return {projectId:matches[0].id,sessionId:s.id};});
+  const currentTarget=createMemo(()=>{const remote=origin(serverUrl());if(!remote)return null;const s=p.currentSession?.();if(!s||origin(s.url)!==remote)return null;const matches=projects().filter(x=>x.sessions.some(v=>v.id===s.id));if(matches.length!==1)return null;return {projectId:matches[0].id,sessionId:s.id};});
   const sessionTitle=(project:string,session:string)=>projects().find(x=>x.id===project)?.sessions.find(x=>x.id===session)?.title??session;
   function add(spec?:Spec){
     ++epoch;let next=defaults(spec?.timezone);if(spec)next={...clone(spec),date:next.date,time:next.time};else if(currentTarget())next={...next,...currentTarget()!};
