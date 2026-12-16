@@ -23,7 +23,7 @@ After=network.target
 Type=simple
 UMask=0077
 Environment="PATH=$(dirname "$NODE"):$(dirname "$CLI"):/usr/local/bin:/usr/bin:/bin"
-WorkingDirectory="$ROOT"
+WorkingDirectory=$ROOT
 ExecStart=/bin/bash "$ROOT/scripts/run-scheduler.sh"
 Restart=on-failure
 RestartSec=10
