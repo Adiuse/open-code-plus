@@ -1,5 +1,6 @@
 import {Command, ComposerPill, Panel, SettingsPage, Style, Ipc, Plugin} from '@opencode/plugin/gui';
 import {Schema} from 'effect';
+import {ErrorBoundary, type JSX} from 'solid-js';
 import {SchedulerPanel,css} from './panel';
 // The Vite GUI bundle contains both setups; Node code is only called by main.
 import {NativeClient,NativeError} from '../../native-client.mjs';
@@ -11,6 +12,21 @@ const contract=(id:string)=>Ipc.define({id:id+'.native',methods:{
   connect:{input:Schema.String,output:Schema.Unknown},
   disconnect:{input:Schema.Struct({account:Schema.String,forget:Schema.Boolean}),output:Schema.Unknown}
 }});
+// Keep a visible, bounded diagnostic instead of letting the host silently
+// remove a contribution when its view fails to mount. No RPC or prompt
+// contents are included in this error surface.
+function renderDiagnostic(error:unknown):string {
+  const name=error instanceof Error&&/^(Error|TypeError|ReferenceError|RangeError|SyntaxError)$/.test(error.name)?error.name:'RenderError';
+  const msg=error instanceof Error?error.message:'';
+  const known=/^(?:[A-Za-z_$][\w.$]* is (?:not defined|not a function)|Cannot read properties of (?:undefined|null) \(reading '[A-Za-z_$][\w$]*'\))$/.test(msg);
+  return known&&msg.length<=120?name+': '+msg:name;
+}
+function SchedulerView(props:{children:JSX.Element}){
+  return <ErrorBoundary fallback={(error,reset)=>{
+    const code=renderDiagnostic(error);console.error('[Scheduler] renderer failed:',code);
+    return <div class="ocs-native"><header class="sc-header"><h2>Session Scheduler</h2></header><main class="sc-body"><div role="alert" class="sc-notice"><h3>Scheduler interface could not render</h3><p>{code}</p><p>Background schedules are not changed. Retry the view, or report this diagnostic.</p></div><button class="sc-primary" onClick={reset}>Retry view</button></main></div>;
+  }}>{props.children}</ErrorBoundary>;
+}
 export default Plugin.define({
   main(ctx){
     const client=new NativeClient({accountId:ctx.options.accountId as string|undefined});
@@ -33,8 +49,9 @@ export default Plugin.define({
     ctx.add(Command,()=>({id:'open-scheduler',title:'Open Session Scheduler',run:open}));
     ctx.add(Command,()=>({id:'open-scheduler-accounts',title:'Manage Scheduler Accounts',run:()=>ctx.layout.settings(ctx.id)}));
     ctx.add(ComposerPill,{id:'scheduler',show:props=>({label:'Scheduler',run:()=>ctx.layout.open(ctx.id+':scheduler',props.session,{tab:'select'})})});
-    ctx.add(Panel,{id:'scheduler',region:'side',width:520,list:()=>[{id:'scheduler',title:'Session Scheduler',closable:'compact' as const}],
-      render:props=> <SchedulerPanel api={api} copy={copy} currentSession={()=>({id:props.session.id,url:props.session.server.url})}/>});
-    ctx.add(SettingsPage,{id:ctx.id,title:'Session Scheduler',render:()=> <SchedulerPanel api={api} copy={copy}/>});
+    const schedulerTab={id:'scheduler',title:'Session Scheduler',closable:'compact' as const};
+    ctx.add(Panel,{id:'scheduler',region:'side',width:520,list:()=>[schedulerTab],
+      render:props=> <SchedulerView><SchedulerPanel api={api} copy={copy} currentSession={()=>{const s=props.session;return s?.id&&s.server?.url?{id:s.id,url:s.server.url}:undefined;}}/></SchedulerView>});
+    ctx.add(SettingsPage,{id:ctx.id,title:'Session Scheduler',render:()=> <SchedulerView><SchedulerPanel api={api} copy={copy}/></SchedulerView>});
   }
 });

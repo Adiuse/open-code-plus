@@ -138,3 +138,9 @@ UI هیچ‌گاه session.switchAgent/model، prompt یا composer را مست�
 | پذیرش Desktop/Linux و Gateway | بررسی loader، چیدمان/تم واقعی، prompt و tool-call واقعی و هویت upstream | نیازمند دستگاه مقصد |
 
 محدودیت‌ها: این محیط میزبان واقعی OpenCode Desktop و Gateway عملیاتی کاربر را ندارد. Chromium قابل اجرا نبود؛ بنابراین آزمون DOM به معنای تأیید screenshot، ظاهر پیکسلی، accessibility با screen reader یا رفتار واقعی اندازهٔ پنل نیست. قرارداد SDK همچنان اتمیک نیست و advisories پیشین زنجیرهٔ SDK باقی‌اند. قبل از استفادهٔ unattended مراحل پذیرش واقعی بالا را انجام دهید.
+
+## اصلاح تکمیلی نصب و نمایش پنل در میزبان واقعی
+
+در نخستین پذیرش Linux، سرویس Scheduler با مسیر `WorkingDirectory` دارای کوتیشن توسط systemd رد شد؛ حذف کوتیشن از مقدار مسیر و نگهداری کوتیشن آرگومان `ExecStart` مشکل گزارش‌شده را حل کرد. آزمون installer در HOME ایزوله، مسیر دارای فاصله، نصب مجدد، حفاظت از unit قبلی و backup هنگام replace را پوشش می‌دهد.
+
+در Desktop واقعی 2.5.1 ثبت Composer pill، تب Panel و ناوبری Settings مشاهده شد، اما محتوای پنل ابتدا خالی بود. لاگ سرور فقط بارگذاری موفق bundle را نشان داد. بدون اثبات علت دقیق رندر، دو مورد اصلاح شدند: عرض صریح و stretch/flex برای ریشهٔ دارای inline-size containment (که اندازهٔ ذاتی صفر دارد)، و ErrorBoundary مستقل از IPC برای نمایش خطای کنترل‌شده و Retry. Session باز تنها پس از تأیید origin خوانده می‌شود و tab object پایدار است. آزمون bundle با JSDOM هم Panel و Settings و هم تزریق خطای رندر و بازیابی آن را پوشش می‌دهد؛ آزمون اندازهٔ پیکسلی و رفع کامل پنل خالی روی Desktop واقعی همچنان نیازمند بررسی پس از نصب اصلاح است. 
