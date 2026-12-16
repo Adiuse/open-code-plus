@@ -320,3 +320,7 @@ OpenCode GUI launcher / local multi-account portal (static UI only)
 | حداقل تغییر در Gateway موجود | استفاده از مسیر manifest موجود، بدون تغییر Gateway و بدون prompt خارج OpenCode | live Browser Agent semantic effort و account-bound group باید جداگانه اثبات شود |
 
 این بازبینی تضمین اتمیک میان clientهای خارجی یا تأیید نصب واقعی نیست. شواهد جدید در [ماتریس ممیزی](opencode-session-scheduler-audit-fa.md) بخش ۶ ثبت شده‌اند.
+
+## ۱۴. افزونهٔ بومی Desktop (توسعهٔ پس از PR #2)
+
+بخش‌های UI مرورگر و launcher در این سند مربوط به طراحی قبلی‌اند؛ مسیر پیشنهادی جدید برای OpenCode Desktop پنل بومی، IPC محدود، اتصال خودکار حساب خود کاربر و پیوند پایدار و قابل لغو سایر حساب‌هاست. معماری اجرا، store، محدودیت مصرف و strict Gateway بخش‌های پیشین تغییر نکرده است. سند اجرایی جدید و ماتریس کامل ۵۰ الزام: [OpenCode Desktop Scheduler](opencode-session-scheduler-desktop-fa.md).

@@ -1,38 +1,27 @@
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { validateSpec } from './time.mjs';
-import { ConfigurationError } from './selection.mjs';
+import { createSchedulerApi,AuthorizationError,readJsonBody as body,only,revision,safeMessage } from './api.mjs';
 
 const assets = {'/':['index.html','text/html; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/portal-client.mjs':['portal-client.mjs','text/javascript; charset=utf-8']};
-class AuthorizationError extends Error {}
 const SESSION_TTL = 8*3600000, SESSION_CAP = 128;
 function equal(a,b) { return typeof a==='string' && /^[a-f0-9]{64}$/.test(a) && /^[a-f0-9]{64}$/.test(b) && timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex')); }
-async function body(req, maxBody = 16384) {
-  if(req.headers['content-type']?.split(';')[0]!=='application/json')throw new Error('Expected JSON');
-  if(Number(req.headers['content-length']||0)>maxBody)throw new Error('Request too large');
-  let size=0; const chunks=[];
-  for await(const chunk of req){size+=chunk.length;if(size>maxBody)throw new Error('Request too large');chunks.push(chunk);}
-  const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid JSON object');
-  return value;
-}
-function only(value,allowed){if(Object.keys(value).some(k=>!allowed.includes(k)))throw new Error('Invalid field');}
-function revision(value){if(!Number.isSafeInteger(value)||value<1)throw new Error('Invalid revision');return value;}
 const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));};
-const safeMessage=e=>e instanceof ConfigurationError?e.message+' ('+e.reason+')':typeof e?.message==='string'&&/^(Invalid|Choose|Use YYYY|Local time|Message must|Interval must|Schedule |Occurrence |Action not permitted|Expected JSON|Request too large|Destination is)/.test(e.message)?e.message:'Request could not be completed; check local server and project settings.';
 
-export function createHttp({store,adapter,account,token,port,portalPort=0,maxMessageBytes=65536,clock=Date.now}){
+export function createHttp({store,adapter,account,token,port,portalPort=0,maxMessageBytes=65536,clock=Date.now,native=null,legacyEnabled=true}){
   const host=`127.0.0.1:${port}`,origin=`http://${host}`,cookie=`oc_sched_${port}`;
   const portalOrigin=portalPort?`http://127.0.0.1:${portalPort}`:null;
   let authFailures=0,authWindow=0; const sessions=new Map(),portalSessions=new Map(),pairingCodes=new Map();
   function prune(now){for(const map of [sessions,portalSessions,pairingCodes])for(const [id,expires] of map)if(expires<=now)map.delete(id);}
   function grant(map,now){while(map.size>=SESSION_CAP)map.delete(map.keys().next().value);const id=randomBytes(32).toString('hex');map.set(id,now+SESSION_TTL);return id;}
   function rateLimited(now){if(now-authWindow>=60000){authWindow=now;authFailures=0;}return authFailures>=10;}
-  async function validateDestination(v){await adapter.verify(v.spec.projectId,v.spec.sessionId);if(v.spec.selection||adapter.gateway){const selection=await adapter.validateSelection(v.spec.projectId,v.spec.sessionId,v.spec.selection);if(selection)v.spec.selection=selection;}}
+  const dispatch=createSchedulerApi({store,adapter,account,portalPort,maxMessageBytes,clock});
   const server=createServer({requestTimeout:30000,headersTimeout:10000,keepAliveTimeout:5000,maxHeaderSize:8192},async(req,res)=>{
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     if(req.headers.host!==host){json(res,403,{error:'Invalid host'});return;}
+    // Native IPC transport is separate from the legacy browser/portal.
+    if(req.url?.startsWith('/api/native/')){if(!native){json(res,404,{error:'Not found'});return;}await native.handle(req,res);return;}
+    if(!legacyEnabled){json(res,404,{error:'Browser companion disabled; use OpenCode Desktop'});return;}
     const isPortal=portalOrigin!==null&&req.headers.origin===portalOrigin;
     if(req.headers.origin&&req.headers.origin!==origin&&!isPortal){json(res,403,{error:'Invalid origin'});return;}
     res.setHeader('X-Scheduler-Account',account.id);
@@ -102,34 +91,24 @@ export function createHttp({store,adapter,account,token,port,portalPort=0,maxMes
         only(await body(req),[]);requireAuth();pairingCodes.clear();portalSessions.clear();json(res,200,{ok:true});return;
       }
       if(path==='/api/state'&&req.method==='GET'){
-        const offset=u.searchParams.get('offset')??'0';if(!/^\d+$/.test(offset)||!Number.isSafeInteger(Number(offset)))throw new Error('Invalid history offset');
-        json(res,200,{account:{id:account.id,name:account.name},portal:{enabled:!!portalOrigin,port:portalPort},schedules:store.list(),history:store.history(100,Number(offset))});return;
+        const offset=u.searchParams.get('offset')??'0';if(!/^\d+$/.test(offset))throw new Error('Invalid history offset');
+        json(res,200,await dispatch('state',{offset:Number(offset)},requireAuth));return;
       }
-      if(path==='/api/overview'&&req.method==='GET'){
-        // A central overview needs only metadata, never prompt text or provider secrets.
-        const schedules=store.list().map(s=>({id:s.id,accountId:s.accountId,sessionId:s.spec.sessionId,projectId:s.spec.projectId,timezone:s.spec.timezone,enabled:s.enabled,next_due:s.next_due,pending_count:s.pending_count,latest_status:s.latest_status}));
-        json(res,200,{account:{id:account.id,name:account.name},schedules});return;
-      }
-      if(path==='/api/sessions'&&req.method==='GET'){
-        const projects=await adapter.list();requireAuth();json(res,200,{projects,warnings:Array.isArray(adapter.warnings)?adapter.warnings:[]});return;
-      }
-      if(path==='/api/options'&&req.method==='GET'){
-        const project=u.searchParams.get('project'),session=u.searchParams.get('session');
-        if(!project||!session)throw new Error('Choose a project and session');
-        const catalog=await adapter.catalog(project,session);requireAuth();json(res,200,catalog);return;
-      }
+      if(path==='/api/overview'&&req.method==='GET'){json(res,200,await dispatch('overview',{},requireAuth));return;}
+      if(path==='/api/sessions'&&req.method==='GET'){json(res,200,await dispatch('sessions',{},requireAuth));return;}
+      if(path==='/api/options'&&req.method==='GET'){json(res,200,await dispatch('options',{project:u.searchParams.get('project'),session:u.searchParams.get('session')},requireAuth));return;}
       if(path==='/api/schedules'&&req.method==='POST'){
-        const v=validateSpec(await body(req,maxMessageBytes*6+8192),clock(),maxMessageBytes);requireAuth();await validateDestination(v);requireAuth();json(res,201,store.create(v.spec,v.first,clock()));return;
+        const spec=await body(req,maxMessageBytes*6+8192);json(res,201,await dispatch('create',{spec},requireAuth));return;
       }
       const m=path.match(/^\/api\/schedules\/([0-9a-f-]{36})$/);
       if(m&&req.method==='PUT'){
         const input=await body(req,maxMessageBytes*6+8192), rev=revision(input.revision);requireAuth();
-        if(Object.hasOwn(input,'enabled')){only(input,['revision','enabled']);if(typeof input.enabled!=='boolean')throw new Error('Invalid enabled flag');json(res,200,store.setEnabled(m[1],rev,input.enabled,clock()));return;}
-        const {revision:_,...spec}=input;const v=validateSpec(spec,clock(),maxMessageBytes);await validateDestination(v);requireAuth();json(res,200,store.replace(m[1],rev,v.spec,v.first,clock()));return;
+        if(Object.hasOwn(input,'enabled')){only(input,['revision','enabled']);json(res,200,await dispatch('setEnabled',{id:m[1],revision:rev,enabled:input.enabled},requireAuth));return;}
+        const {revision:_,...spec}=input;json(res,200,await dispatch('replace',{id:m[1],revision:rev,spec},requireAuth));return;
       }
-      if(m&&req.method==='DELETE'){const input=await body(req);only(input,['revision']);requireAuth();store.remove(m[1],revision(input.revision),clock());json(res,200,{ok:true});return;}
+      if(m&&req.method==='DELETE'){const input=await body(req);only(input,['revision']);json(res,200,await dispatch('remove',{id:m[1],revision:input.revision},requireAuth));return;}
       const o=path.match(/^\/api\/occurrences\/([0-9a-f]{64})$/);
-      if(o&&req.method==='POST'){const input=await body(req);only(input,['action']);requireAuth();store.resolve(o[1],input.action,clock());json(res,200,{ok:true});return;}
+      if(o&&req.method==='POST'){const input=await body(req);only(input,['action']);json(res,200,await dispatch('resolve',{id:o[1],action:input.action},requireAuth));return;}
       json(res,404,{error:'Not found'});
     }catch(e){if(!res.headersSent&&!res.destroyed)json(res,e instanceof AuthorizationError?401:400,{error:e instanceof AuthorizationError?'Local login required':safeMessage(e)});else if(!res.destroyed)res.end();}
   });

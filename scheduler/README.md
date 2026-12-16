@@ -17,20 +17,7 @@ bash scripts/capture-account-secret.sh  # only if the existing secret is absent 
 bash scripts/run-scheduler.sh
 ```
 
-The local management dashboard defaults to OpenCode port + 10:
-
-| Linux user | OpenCode | Scheduler |
-|---|---|---|
-| `amirlin2` | `127.0.0.1:49374` | `http://127.0.0.1:49384/` |
-| `oc-worker1` | `127.0.0.1:49375` | `http://127.0.0.1:49385/` |
-
-Use a separate terminal, as the same Linux user, to retrieve the locally generated access token **only for login in your browser**:
-
-```bash
-bash scripts/run-scheduler.sh --token
-```
-
-Never paste the token into chat, Git, an OpenCode plugin config, or a URL. The server binds to loopback, uses an account-local access token and a separate random, server-revocable HttpOnly SameSite session cookie (8-hour lifetime; logout or service restart invalidates it), checks Origin and Host, and never needs the OpenCode password in the browser. Account-specific state lives in `~/.local/state/opencode-orchestrator/<account-id>/scheduler/` (owner-only directory; token and SQLite DB are private). No secrets are committed. If an account's Manager and Worker sessions reside on the same server, both may be selected when their directories are authorized; cross-account access remains prohibited.
+The native service listens only on 127.0.0.1, by default OpenCode port + 10 (e.g. 49384 for account 1 on port 49374). The Desktop discovers the service from its owner-private state. **No dashboard URL, browser launch, token retrieval, or recurring login is needed.** Account state lives in `~/.local/state/opencode-orchestrator/<account-id>/scheduler/` (owner-only directory; private SQLite). The legacy browser companion is disabled by default (see optional compatibility mode below).
 
 ### Run independently of the OpenCode window
 
@@ -42,33 +29,44 @@ systemctl --user status opencode-session-scheduler.service
 journalctl --user -u opencode-session-scheduler.service -n 40 --no-pager
 ```
 
-To stop/start the service: `systemctl --user stop opencode-session-scheduler.service` / `systemctl --user start opencode-session-scheduler.service`. Stopping the service does not interrupt any OpenCode session. To keep it running across logout, the administrator can configure user lingering as appropriate for the host; the installer does not change it. The machine (and OpenCode server) must be up to deliver on time. The installer preserves a differing existing unit unless invoked with `--replace` after review; it backs up the old unit. The unit includes the discovered local Node and OpenCode CLI directories in PATH. No wake-from-suspend or power-on feature is provided. If the default HTTP port conflicts, set `OPENCODE_SCHEDULER_PORT` via a user unit override, and use the same URL in the GUI plugin. Never expose the dashboard publicly. The optional multi-account portal described below is static-only; every authorized account service still authenticates and processes its own requests.
+To stop/start the service: `systemctl --user stop opencode-session-scheduler.service` / `systemctl --user start opencode-session-scheduler.service`. Stopping the service does not interrupt any OpenCode session. To keep it running across logout, the administrator can configure user lingering as appropriate for the host; the installer does not change it. The machine (and OpenCode server) must be up to deliver on time. The installer preserves a differing existing unit unless invoked with `--replace` after review; it backs up the old unit. The unit includes the discovered local Node and OpenCode CLI directories in PATH. No wake-from-suspend or power-on feature is provided. If the default HTTP port conflicts, set `OPENCODE_SCHEDULER_PORT` via a user unit override; the native plugin discovers the current port automatically from the owner file. Never expose the dashboard publicly. The optional multi-account portal described below is static-only; every authorized account service still authenticates and processes its own requests.
 
-### OpenCode desktop plugin entry point
+### Native OpenCode Desktop plugin — recommended
 
-The GUI part uses the official [OpenCode GUI plugin SDK](https://opencode.ai/docs/build/plugins/gui/) and is bundled for 2.5.1. The experimental GUI plugin contributes an **Open Session Scheduler** command and, when configured, an **Open Multi-account Scheduler** command. The composer pill opens the configured multi-account portal (or the local companion if no portal URL is set). The browser companion supplies the full editable multi-schedule form with a plus button; the scheduler is not tied to the GUI plugin lifecycle. The GUI launcher is not a native in-window dashboard, and has not been loaded in the user's actual OpenCode Desktop here.
+The plugin contributes a real Desktop side panel, a composer **Scheduler** pill, commands **Open Session Scheduler** / **Manage Scheduler Accounts**, and an always-accessible Settings page. It uses the official [OpenCode GUI plugin SDK](https://opencode.ai/docs/build/plugins/gui/) 2.5.1, not a WebView, external browser or launcher. The full scheduler UI is rendered in the Desktop window. The same background service sends the messages when Desktop is closed.
 
-Build reproducibly before installation or after changing plugin source:
+Run once (or rebuild after a pull):
 
 ```bash
+npm ci
 npm ci --prefix scheduler/plugin
 npm run scheduler:build-plugin
+bash scripts/install-scheduler-service.sh
 ```
 
-Add the following entry to the existing OpenCode configuration's `plugins` array (preserve its existing entries). Replace the absolute path and port for the current user's installation. Do not copy config or a secret from the other account:
+If the existing service unit differs, review it and use the installer's explicit `--replace` option only if appropriate. Register eligible projects using the existing project setup workflow; an empty registry cannot expose Sessions. In the **global** OpenCode `opencode.json(c)` for the same Linux user's Desktop, add this entry to the existing `plugins` array. Use the actual absolute repository path and `account.json` ID. Replace the old Scheduler entry (do not duplicate it); drop its previous `url` and `portalUrl`. Preserve all other configuration.
 
 ```json
 {
   "plugins": [{
-    "package": "/absolute/path/to/opencode-orchestrator-bridge/scheduler/plugin",
-    "options": {"url": "http://127.0.0.1:49384/", "portalUrl": "http://127.0.0.1:49400/"}
+    "package": "/home/amirlin2/Projects/opencode-orchestrator-bridge/scheduler/plugin",
+    "options": {"accountId": "account-1"}
   }]
 }
 ```
 
-The GUI distribution is generated by Vite; build it locally (do not hand edit it). Reload OpenCode and invoke **Open Session Scheduler** or **Open Multi-account Scheduler**. Omit `portalUrl` if you do not use the optional portal. The dashboard also works directly at the URL without the GUI part or any particular Provider.
+No credentials belong in the OpenCode config. The optional `accountId` can be omitted when exactly one owner-private account state directory exists. If several local account state directories exist, configure it explicitly; the plugin refuses to guess. Completely restart Desktop after the GUI bundle rebuild/config change. Open a Session and click **Scheduler** above the composer to display the side panel, or find **Session Scheduler** in Settings even without a Session. The service is enabled by systemd at user login independently of Desktop. Existing schedules/history and account settings remain in the original database; no migration/copy of account data is required.
 
-## Optional unified dashboard for multiple accounts
+- The main process automatically reads the current owner's private `native-owner.json` (0600, rotated each service start); neither the persistent browser token nor OpenCode/Gateway credentials are passed to the renderer. The owner RPC is AES-256-GCM encrypted and account-bound even on loopback. No credential is sent in plaintext, used in a URL, or copied into OpenCode config.
+- The panel has three sections (Schedules, History and Accounts), a central account selector and summary, independent account-specific drafts and saved scheduling data, unlimited schedule entries subject to disk/resource limits, verified project/Session discovery, per-schedule Agent/Model/Reasoning options, live Gateway-aware catalog, explicit activity policy, recurrence/timezone and safe occurrence actions. The open Session is preselected only when its server origin and unique registered Session match the selected account. A stable creation ID and transactional canonical-request receipt recover an identical committed draft even if its due time passed or the catalog became unavailable. On transient failure, drafts are hidden until the account is verified again; uncertain saves can retry unchanged, not as a new schedule. Pages of five records, newest first with keyset cursors, bound transfers. Search/filter matches loaded rows; Load more retrieves additional rows. Export explicitly confirms disclosure of schedule text and traverses all account pages with an 8 MiB budget (not an atomic cross-page snapshot). History is fetched separately. The engine is unchanged; `match` is the safer default; explicitly choose `apply` to change Session settings only when idle. Actual SDK activity checks are optimistic, not an atomic transaction with manual composer activity.
+- For another Linux user/account, first open Scheduler in that account's own Desktop, open **Accounts**, and generate a one-use invitation. Copy it privately to the central Desktop's **One-time invitation** field, then click **Connect account**. Repeat once per account. The invitation expires in five minutes and does not carry the owner password/token. A unique per-link derived key is persisted only in the receiving Desktop's owner-private `~/.local/state/opencode-orchestrator/.desktop-links/<account-id>.json` and the granting service's private SQLite. Links survive both restarts; revocation works from the granting Desktop (the granted access list in **Accounts**) or receiving Desktop (**Disconnect**). A lost enrollment response retains the derived key so that the connection can be checked; if it did not succeed, explicitly forget it and request a new invitation. Forgetting a local key does not itself revoke the owner grant; revoke separately in the owner panel. No central dispatch proxy, shared account data store or account switching is introduced. Use distinct globally unique account IDs and ports; the recipient must be trusted to manage all schedules and view schedule text in that account.
+- Audit and failure boundaries: no plaintext native request/response, no browser token in IPC, exact account/port, protected local credentials, replay/clock-window checks, authenticated response and revocation fencing. Private files protect at rest by OS permissions, not disk encryption. Same-UID processes and root are trusted; don't copy the link directory or SQLite across Linux users. Native grants are limited to the explicit service, not GitHub or ChatGPT access. Disconnecting or closing the dashboard never deletes or pauses schedules.
+
+**Live verification:** the exact SDK bundle is built, type-checked and exercised in a simulated Desktop JS/DOM host; real OpenCode Desktop (including the experimental host loader) and real Gateway/Browser Agent acceptance still need the target Linux host.
+
+## Optional legacy browser dashboard (not used by Desktop)
+
+The browser companion and portal remain available only for backward compatibility. Set `OPENCODE_SCHEDULER_LEGACY_BROWSER=1` in the user service environment to enable the owner browser UI; a nonzero existing portal port also opts in unless explicitly disabled with `0`. Restart the service, then retrieve the old browser token with `bash scripts/run-scheduler.sh --token` only if you choose to use that UI. Never share that token. The legacy dashboard remains separate from native Desktop credentials.
 
 Keep one Scheduler, SQLite DB, registered project set, OpenCode server and Linux owner **per account**. The browser portal is a single static UI, not a central dispatch engine, credential proxy or shared database. It supports any number of explicitly enrolled account-local services (practical resource limits apply), an account selector, aggregate schedule metadata, and per-account drafts, history, CRUD and execution settings. Account IDs and local ports are explicitly entered; one port cannot be assigned to two accounts. There is no account discovery by port scanning and no account selection inside a shared OpenCode server. Distinct accounts on one shared OpenCode server or Provider identities not represented by separate account services are not a supported isolation boundary.
 
@@ -90,7 +88,7 @@ Keep one Scheduler, SQLite DB, registered project set, OpenCode server and Linux
    ```bash
    OPENCODE_SCHEDULER_PORTAL_PORT=49400 npm run scheduler:portal
    ```
-   Open **http://127.0.0.1:49400/**. This command runs a foreground static asset server; closing it or the browser does **not** stop scheduled work. You can reopen it later. If using the GUI launcher, configure its optional `portalUrl` to the same address.
+   Open **http://127.0.0.1:49400/**. This command runs a foreground static asset server; closing it or the browser does **not** stop scheduled work. You can reopen it later. The native Desktop panel never uses this URL or starts the portal.
 
 3. In the **local dashboard of each authorized account** (not the central portal), log in with the normal private Scheduler access token. Click **کد اتصال مرکزی** to generate a one-time pairing code. Enter the displayed account ID, Scheduler port and pairing code in the portal's **+ اتصال حساب** form. Repeat for the third or any additional account. The permanent access token is never accepted by the portal login. The code expires after 5 minutes and is consumed on first successful use.
 
@@ -161,6 +159,7 @@ Set these variables in the same account’s foreground environment or the user s
 | Environment variable | Default | Allowed |
 |---|---:|---|
 | `OPENCODE_SCHEDULER_PORT` | OpenCode port + 10 | 1024–65535, not OpenCode port |
+| `OPENCODE_SCHEDULER_LEGACY_BROWSER` | 0 unless portal opted in | 0 or 1 |
 | `OPENCODE_SCHEDULER_PORTAL_PORT` | 0, disabled on account service | 0 or 1024–65535, distinct from OpenCode and Scheduler ports (portal process defaults to 49400) |
 | `OPENCODE_SCHEDULER_SELECTION_QUIET_MS` | 1000 | 0–10000 |
 | `OPENCODE_SCHEDULER_POLL_MS` | 5000 | 1000–30000 |
@@ -184,6 +183,14 @@ npm run typecheck
 npm run build
 npm run test:scheduler
 npm run scheduler:build-plugin
+npm run scheduler:typecheck-plugin
+```
+
+Optional reproducible renderer and compiled main IPC smoke (test-only dependency outside shipped plugin):
+
+```bash
+npm install --prefix .test-tmp --no-save jsdom@27.0.1
+JSDOM_MODULE="$PWD/.test-tmp/node_modules/jsdom/lib/api.js" node --conditions=browser tests/scheduler-native-ui-smoke.mjs
 ```
 
 Tests also include an actual loopback mock Gateway HTTP manifest, redirect rejection, three account services with 12 Session destinations and 24 schedules, revocation racing storage/catalog access, and Gateway capability removal or remapping. Tests exercise schedule creation, recurrence/timezones, persistence, crash recovery, idempotency boundary, busy queue, usage limit, auth/CSRF, different account DBs, project ownership, HTTP CRUD, one-time pairing/revocation, a three-account portal with identical project/Session IDs, explicit selection catalog/variants, concurrent manual activity, pause/delete during configuration, v2→v3 database migration, observation mismatch and the installed SDK switch/prompt contract. Use an isolated test project for live smoke testing: schedule a harmless prompt for the next minute, close the OpenCode GUI, verify the existing session receives exactly one user message, and inspect history. Then set the provider to Sub2API Plus on the same account, schedule a harmless file-read prompt and confirm Gateway/Browser Agent trace and local OpenCode tool permissions. Test quota errors and account failure without retrying a delivered prompt or switching accounts. Real OpenCode Desktop, user-service deployment, and real Sub2API Plus Browser Agent integration require the user's environment; they have not been asserted as passing based on local mock tests.
@@ -193,3 +200,7 @@ Full clause-by-clause static and local acceptance audit: [Persian audit matrix](
 Dependency security: the audit upgraded Zod, Vite, Solid and Seroval, but the pinned GUI SDK dependency chain still reports upstream advisories (see audit matrix). Do not interpret a successful bundle build as a production-security clearance.
 
 Multi-account/selection acceptance matrix: [Persian architecture extension and audit](../docs/architecture/opencode-session-scheduler-fa.md#۱۳-توسعه-چند-حساب-و-تنظیمات-اجرا), [updated static audit](../docs/architecture/opencode-session-scheduler-audit-fa.md). The previous GUI SDK dependency advisories remain; no SDK or dependency version changed for this extension.
+
+Native Desktop architecture and acceptance matrix: [Persian native audit](../docs/architecture/opencode-session-scheduler-desktop-fa.md).
+
+The complementary native UI re-audit is recorded in the [Desktop audit matrix](../docs/architecture/opencode-session-scheduler-desktop-fa.md#بازممیزی-تکمیلی-و-بهینهسازی-رابط). The compiled Solid DOM and scoped CSS were exercised in JSDOM; the actual Desktop layout still needs a visual check.

@@ -23,7 +23,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY,spec TEXT NOT NULL,revision INTEGER NOT NULL,enabled INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,next_due INTEGER,created INTEGER NOT NULL,updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS occurrences(id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL REFERENCES schedules(id),revision INTEGER NOT NULL,project TEXT NOT NULL,session TEXT NOT NULL,body TEXT NOT NULL,due INTEGER NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL,reason TEXT,remote_id TEXT,execution_status TEXT,execution_reason TEXT,retry_until INTEGER,execution_checked INTEGER,created INTEGER NOT NULL,updated INTEGER NOT NULL, UNIQUE(schedule_id,due));
-      CREATE INDEX IF NOT EXISTS due_idx ON occurrences(status,next_attempt,due);`);
+      CREATE INDEX IF NOT EXISTS due_idx ON occurrences(status,next_attempt,due);
+      CREATE INDEX IF NOT EXISTS schedule_list_idx ON schedules(deleted,created,id);
+      CREATE TABLE IF NOT EXISTS schedule_creations(id TEXT PRIMARY KEY REFERENCES schedules(id),digest TEXT NOT NULL);`);
     this.db.prepare('INSERT OR IGNORE INTO meta VALUES (?,?)').run('account', account);
     if (this.db.prepare("SELECT value FROM meta WHERE key='account'").get().value !== account) {
       this.db.close(); throw new Error('Store belongs to another account');
@@ -68,18 +70,41 @@ export class Store {
   }
   row(r) { return r ? { ...r, accountId: this.account, spec: JSON.parse(r.spec), enabled: !!r.enabled, deleted: !!r.deleted } : null; }
   get(id) { return this.row(this.db.prepare('SELECT * FROM schedules WHERE id=?').get(id)); }
-  list() {
+  list(limit=-1,offset=0,after=null,newestFirst=false) {
+    // Keyset paging does not skip existing rows if a different window deletes an earlier row.
+    const cmp=newestFirst?'<':'>',order=newestFirst?'DESC':'ASC';
+    const where=after?`AND (s.created${cmp}? OR (s.created=? AND s.id${cmp}?))`:'';
+    const args=after?[after.created,after.created,after.id,limit,0]:[limit,offset];
     return this.db.prepare(`SELECT s.*, (SELECT count(*) FROM occurrences o WHERE o.schedule_id=s.id AND o.status IN (${PENDING})) AS pending_count,
       (SELECT status FROM occurrences o WHERE o.schedule_id=s.id ORDER BY due DESC,id DESC LIMIT 1) AS latest_status
-      FROM schedules s WHERE deleted=0 ORDER BY created,id`).all().map(r => this.row(r));
+      FROM schedules s WHERE deleted=0 ${where} ORDER BY created ${order},id ${order} LIMIT ? OFFSET ?`).all(...args).map(r => this.row(r));
+  }
+  summary(){
+    const row=this.db.prepare(`SELECT count(*) AS total,
+      coalesce(sum(CASE WHEN enabled=1 AND (next_due IS NOT NULL OR EXISTS (SELECT 1 FROM occurrences o WHERE o.schedule_id=s.id AND o.status IN (${PENDING}))) THEN 1 ELSE 0 END),0) AS active,
+      min(CASE WHEN enabled=1 THEN next_due END) AS nextDue
+      FROM schedules s WHERE deleted=0`).get();
+    return {...row,pending:this.db.prepare(`SELECT count(*) AS n FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE s.deleted=0 AND o.status IN (${PENDING})`).get().n};
+  }
+  priorCreation(id,digest){
+    const row=this.db.prepare('SELECT digest FROM schedule_creations WHERE id=?').get(id);
+    if(!row)return null;
+    const existing=this.get(id);
+    if(row.digest!==digest||!existing||existing.deleted||existing.revision!==1)throw new Error('Schedule already exists or changed; refresh before saving');
+    return existing;
   }
   history(limit = 200, offset = 0) {
     return this.db.prepare(`SELECT id,schedule_id,revision,project,session,due,status,attempts,failures,next_attempt,reason,request_id,remote_id,provider,quota_hold_until,selection,resolved_selection,observed_selection,configuration_mismatch,configuration_review_required,configuration_reviewed_at,execution_status,execution_reason,retry_until,created,updated FROM occurrences ORDER BY due DESC,id DESC LIMIT ? OFFSET ?`).all(limit, offset).map(r => ({ ...r, selection:r.selection?JSON.parse(r.selection):null,resolved_selection:r.resolved_selection?JSON.parse(r.resolved_selection):null,observed_selection:r.observed_selection?JSON.parse(r.observed_selection):null,configuration_events:this.configurationEvents(r.id),accountId: this.account }));
   }
-  create(spec, first, now) {
-    const id = randomUUID();
-    this.db.prepare('INSERT INTO schedules(id,spec,revision,enabled,next_due,created,updated) VALUES(?,?,1,1,?,?,?)').run(id, JSON.stringify(spec), first, now, now);
-    return this.get(id);
+  create(spec, first, now, id = randomUUID(), digest) {
+    return this.tx(()=>{
+      const replay=digest?this.priorCreation(id,digest):null;if(replay)return replay;
+      const existing=this.get(id);
+      if(existing){if(existing.deleted||existing.revision!==1||JSON.stringify(existing.spec)!==JSON.stringify(spec))throw new Error('Schedule already exists or changed; refresh before saving');return existing;}
+      this.db.prepare('INSERT INTO schedules(id,spec,revision,enabled,next_due,created,updated) VALUES(?,?,1,1,?,?,?)').run(id, JSON.stringify(spec), first, now, now);
+      if(digest)this.db.prepare('INSERT INTO schedule_creations VALUES (?,?)').run(id,digest);
+      return this.get(id);
+    });
   }
   assertEditable(id, rev) {
     const row = this.get(id);
