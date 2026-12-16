@@ -1,10 +1,11 @@
 import { reasonFor, confirmedRejection, reportedRetryUntil } from './adapter.mjs';
+import { ConfigurationError } from './selection.mjs';
 
 const MAX_TIME = Number.MAX_SAFE_INTEGER;
 export class Engine {
-  constructor(store, adapter, { clock = Date.now, interval = 5000, batch = 30, concurrency = 2, maxFailures = 6, retentionDays = 0, onFatal = null } = {}) {
+  constructor(store, adapter, { clock = Date.now, interval = 5000, batch = 30, concurrency = 2, maxFailures = 6, retentionDays = 0, executionDeadlineMs = 24*3600000, onFatal = null } = {}) {
     this.store = store; this.adapter = adapter; this.clock = clock; this.interval = interval;
-    this.batch = batch; this.concurrency = concurrency; this.maxFailures = maxFailures; this.retentionDays = retentionDays; this.onFatal = onFatal;
+    this.batch = batch; this.concurrency = concurrency; this.maxFailures = maxFailures; this.retentionDays = retentionDays; this.executionDeadlineMs=executionDeadlineMs; this.onFatal = onFatal;
     this.running = false; this.stopping = false; this.lastReconcile = 0; this.lastRetention = 0;
   }
   materialize() { this.store.materialize(this.clock(), Math.max(200, this.batch)); }
@@ -49,6 +50,7 @@ export class Engine {
         let result;
         try { result = await this.adapter.execution(o, this.clock()); }
         catch { result = { status: 'pending' }; }
+        if(result.status==='pending'&&this.clock()-(o.updated??o.created)>this.executionDeadlineMs)result={...result,status:'unknown',reason:'execution_observation_timeout'};
         this.store.noteExecution(o.id, result, this.clock());
       }
     }
@@ -66,9 +68,38 @@ export class Engine {
     const providerHold = this.store.usageHold(o.session, this.clock(), result.provider, o.id);
     if (providerHold) { this.hold(o, providerHold, result.provider); return; }
     if (this.stopping) { this.store.defer(o.id, 'scheduled', this.clock(), { reason: 'shutdown_before_submit' }); return; }
+    let resolved=null;
+    if(o.selection){
+      let plan;
+      try{plan=await this.adapter.planSelection(o);}
+      catch(e){
+        if(e instanceof ConfigurationError)this.store.blockConfiguration(o.id,e.reason,this.clock());
+        else this.defer(o,reasonFor(e),result.provider,reportedRetryUntil(e,this.clock()));
+        return;
+      }
+      if(plan.status!=='ready'){this.defer(o,'queued_busy',plan.provider);return;}
+      const hold=this.store.usageHold(o.session,this.clock(),plan.provider,o.id);
+      if(hold){this.hold(o,hold,plan.provider);return;}
+      if(this.stopping||!this.store.beginConfiguration(o.id,o.claim_revision,plan.target,this.clock())){
+        this.store.defer(o.id,'scheduled',this.clock(),{reason:'changed_before_configuration'});return;
+      }
+      let guardError;
+      const allowed=()=>{try{return !this.stopping&&this.store.claimValid(o.id,o.claim_revision)&&!this.store.usageHold(o.session,this.clock(),plan.provider,o.id);}catch(e){guardError=e;throw e;}};
+      const record=(phase,detail)=>{try{return allowed()&&this.store.recordConfiguration(o.id,o.claim_revision,phase,detail,this.clock());}catch(e){guardError=e;throw e;}};
+      try{resolved=await this.adapter.applySelection(o,plan,allowed,record);}
+      catch(e){
+        if(guardError)throw guardError;
+        if(!this.store.blockConfiguration(o.id,e instanceof ConfigurationError?e.reason:'configuration_outcome_unknown',this.clock()))throw new Error('Lost configuration claim');
+        return;
+      }
+      if(this.stopping||this.store.usageHold(o.session,this.clock(),plan.provider,o.id)){
+        if(!this.store.blockConfiguration(o.id,'shutdown_or_provider_hold_during_configuration',this.clock()))throw new Error('Lost configuration claim');return;
+      }
+      result.provider=plan.provider;
+    }
     // Transaction rechecks enabled, deletion, revision and claim after awaited verification.
-    const sending = this.store.promote(o.id, o.claim_revision, result.provider, this.clock());
-    if (!sending) { this.store.defer(o.id, 'scheduled', this.clock(), { reason: 'changed_before_submit' }); return; }
+    const sending = this.store.promote(o.id, o.claim_revision, result.provider, this.clock(),resolved);
+    if (!sending) { if(o.selection)this.store.blockConfiguration(o.id,'schedule_changed_during_configuration',this.clock());else this.store.defer(o.id, 'scheduled', this.clock(), { reason: 'changed_before_submit' }); return; }
     let remoteId;
     try { remoteId = await this.adapter.submit(sending); } catch (e) {
       const rejection = confirmedRejection(e);

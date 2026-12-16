@@ -1,3 +1,4 @@
+import { normalizeSelection } from './selection.mjs';
 const fmts = new Map();
 function formatter(zone) {
   if (typeof zone !== 'string' || zone.length > 80) throw new Error('Invalid timezone');
@@ -29,7 +30,7 @@ export function nextDue(spec, after) {
 }
 export function validateSpec(value,now=Date.now(),maxMessageBytes=65536) {
   if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid schedule');
-  const fields=new Set(['projectId','sessionId','message','date','time','timezone','repeat','intervalMinutes','missedPolicy','graceMinutes']);
+  const fields=new Set(['projectId','sessionId','message','date','time','timezone','repeat','intervalMinutes','missedPolicy','graceMinutes','selection']);
   if(Object.keys(value).some(k=>!fields.has(k)))throw new Error('Invalid schedule field');
   const {projectId,sessionId,message,date,time,timezone,repeat,intervalMinutes,missedPolicy='skip',graceMinutes=15}=value;
   if(typeof projectId!=='string'||!/^[a-z0-9][a-z0-9_-]{1,62}$/.test(projectId)||typeof sessionId!=='string'||!/^ses_[A-Za-z0-9_-]{1,196}$/.test(sessionId))throw new Error('Choose a project and session');
@@ -39,7 +40,8 @@ export function validateSpec(value,now=Date.now(),maxMessageBytes=65536) {
   if(!['skip','catchup'].includes(missedPolicy)||!Number.isInteger(graceMinutes)||graceMinutes<1||graceMinutes>1440)throw new Error('Invalid catch-up policy');
   const first=localToUtc(date,time,timezone);
   if(first<now-60000)throw new Error('Choose a future date and time');
-  return {spec:{projectId,sessionId,message,date,time,timezone,repeat,intervalMinutes:repeat==='interval'?intervalMinutes:null,missedPolicy,graceMinutes},first};
+  const selection=normalizeSelection(value.selection);
+  return {spec:{projectId,sessionId,message,date,time,timezone,repeat,intervalMinutes:repeat==='interval'?intervalMinutes:null,missedPolicy,graceMinutes,...(selection?{selection}:{})},first};
 }
 // Skip the backlog rather than emit a burst. Return the latest elapsed occurrence and first future one.
 export function elapsed(spec,first,now) {

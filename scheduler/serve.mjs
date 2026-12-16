@@ -29,7 +29,7 @@ const dbFile=resolve(state,'scheduler.sqlite');for(const file of [dbFile,dbFile+
 const adapter=new Adapter(account,process.env.OPENCODE_PASSWORD,settings),store=new Store(dbFile,account.id);
 let closing=false;
 const engine=new Engine(store,adapter,{...settings,onFatal:()=>void shutdown(1)});
-const server=createHttp({store,adapter,account,token,port:settings.port,maxMessageBytes:settings.maxMessageBytes});
+const server=createHttp({store,adapter,account,token,port:settings.port,portalPort:settings.portalPort,maxMessageBytes:settings.maxMessageBytes});
 async function shutdown(code=0){if(closing)return;closing=true;const closed=new Promise(ok=>server.close(ok));server.closeIdleConnections?.();await Promise.all([closed,engine.stop()]);store.close();process.exitCode=code;}
 await new Promise((ok,fail)=>{server.once('error',fail);server.listen(settings.port,'127.0.0.1',ok);});
 engine.start();console.log(`OpenCode Session Scheduler: http://127.0.0.1:${settings.port}/ (account ${account.id})`);

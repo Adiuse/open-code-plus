@@ -17,22 +17,22 @@
 |---|---|---|---|
 | R01 / ۱–۳ | دکمه + بالا و پایین؛ چندین تعریف مستقل برای همان Session یا Sessionهای مختلف؛ بدون سقف ثابت فهرست | [index.html](../../scheduler/public/index.html)، [app.js](../../scheduler/public/app.js): `newDraft`، `card`؛ HTTP CRUD، unique ID؛ smoke DOM | تأیید محلی؛ مشاهدهٔ رابط واقعی در مرورگر/دسکتاپ لازم |
 | R02 / ۲–۳،۵ | انتخاب پروژه و Session واقعی با ID، عنوان فقط برای نمایش | [adapter.mjs](../../scheduler/adapter.mjs): `scopes/list/verify`؛ تست مالکیت، symlink، مقصد archived و overlap | تأیید محلی؛ pagination با SDK واقعی نیازمند بررسی زنده |
-| R03 / ۲،۶–۷ | ارسال یک‌باره به همان ID، بدون ساخت Session تازه یا تغییر تاریخچه | [engine.mjs](../../scheduler/engine.mjs): `handle`، Adapter `submit`؛ تست واقعی serialization مسیر prompt با ID ثابت و بدون model override | تأیید قرارداد محلی؛ دریافت دقیق در Session واقعی لازم |
+| R03 / ۲،۶–۷ | ارسال یک‌باره به همان ID، بدون ساخت Session تازه یا تغییر تاریخچه | [engine.mjs](../../scheduler/engine.mjs): `handle`، Adapter `submit`؛ تست واقعی serialization مسیر prompt با ID ثابت و بدون model override | تأیید قرارداد محلی؛ انتخاب صریح تنظیمات طبق بخش ۵؛ دریافت دقیق در Session واقعی لازم |
 | R04 / ۲،۶–۸ | interval (از جمله ۵ ساعت)، daily، weekly، next due و occurrence مستقل | [time.mjs](../../scheduler/time.mjs): `validateSpec/nextDue/elapsed`؛ تست interval و daily/weekly در DST، Store `materialize` | تأیید محلی؛ ۵ ساعت صرفاً قاعده زمانی است |
 | R05 / ۲–۳،۶–۷ | ویرایش پیام، موعد، تکرار، مقصد؛ revision و حفظ تاریخچه | [store.mjs](../../scheduler/store.mjs): `replace/assertEditable`، HTTP PUT؛ تست revision، edit و جلوگیری از بازاستفاده موعد attempted/abandoned | تأیید محلی؛ پیام تحویل‌شده تغییر نمی‌کند |
 | R06 / ۲–۳،۷ | توقف/فعال‌سازی، لغو/حذف با تأیید، عدم interrupt | Store `setEnabled/remove/resolve/promote`؛ UI confirm؛ تست pause و edit حین preflight، missed policy | تأیید محلی؛ close/stop سیستم واقعی لازم |
 | R07 / ۳ | خطای قابل فهم و حفظ پیش‌نویس؛ کپی اختیاری؛ وضعیت فعلی و next due | UI `act/refresh/showLogin/card`، status label، detail و clipboard با تأیید؛ HTTP auth/CRUD و DOM smoke | تأیید محلی برای CRUD؛ کپی و ظاهر واقعی نیازمند پذیرش مرورگر |
 | R08 / ۴،۱۱ | سرویس پس‌زمینه مستقل از GUI و MCP Bridge | [serve.mjs](../../scheduler/serve.mjs)، [run-scheduler.sh](../../scripts/run-scheduler.sh)، [install-scheduler-service.sh](../../scripts/install-scheduler-service.sh)؛ engine clock مستقل از network | بازبینی استاتیک + bash syntax؛ systemd واقعی و بسته شدن UI هنوز لازم |
 | R09 / ۴،۱۱ | extension point رسمی/companion مجاز، ورودی از OpenCode | [gui.tsx](../../scheduler/plugin/src/gui.tsx)، GUI SDK 2.5.1؛ Vite build و typecheck؛ UI وب companion | تأیید build؛ launcher بومی است، مدیریت کامل در companion نه پنجره بومی؛ load واقعی Desktop لازم |
-| R10 / ۴.۱،۵ | Scheduler مستقل از Provider، بدون fallback/OAuth/تغییر مدل/حساب | Adapter فقط OpenCode loopback، `session.prompt` با ID و text؛ تست SDK؛ هیچ فراخوانی مستقیم ChatGPT/Gateway | تأیید محلی؛ رفتار واقعی Provider تحت کنترل OpenCode/Gateway است |
+| R10 / ۴.۱،۵ | Scheduler مستقل از Provider، بدون fallback/OAuth/تغییر Provider یا حساب؛ مدل فقط با انتخاب صریح در همان Provider | Adapter فقط OpenCode loopback، `session.prompt` با ID و text؛ تست SDK؛ هیچ فراخوانی مستقیم ChatGPT/Gateway | تأیید محلی؛ رفتار واقعی Provider تحت کنترل OpenCode/Gateway است |
 | R11 / ۴.۱،۱۰،۱۲ | مسیر واقعی Sub2API Plus، Browser Agent پروفایل همان حساب، Tool Calling واقعی | [قرارداد PR #5](https://github.com/Adiuse/sub2api-/pull/5)، مستند config و acceptance در README؛ Scheduler از Session موجود استفاده می‌کند | وابستگی بیرونی / پذیرش زنده؛ تست mock نمی‌تواند این مسیر را اثبات کند |
-| R12 / ۵،۹ | حساب جدا؛ port/credential/state مستقل؛ accountId از مالک نه payload | `readAccount`، run script check CLI bind، Store meta account، HTTP strict fields؛ تست DB owner mismatch و spoof | تأیید محلی؛ آزمون دو کاربر لینوکس و دو سرور واقعی لازم |
+| R12 / ۵،۹ | حساب جدا؛ port/credential/state مستقل؛ accountId از مالک نه payload | `readAccount`، run script check CLI bind، Store meta account، HTTP strict fields؛ تست DB owner mismatch و spoof | تأیید محلی؛ portal با سه سرویس HTTP مستقل تست شد؛ آزمون سه کاربر لینوکس و سه سرور واقعی لازم |
 | R13 / ۵،۹ | دامنهٔ پروژه معتبر و واقعی، عدم انتخاب مقصد جایگزین | Adapter `scopes/verify` دو بار قبل از تحویل، realpath، رد scope هم‌پوشان، archived و project mismatch؛ تست direct rejection | تأیید محلی؛ config تغییر یافته در سرور واقعی تست شود |
 | R14 / ۵ | ابزار، sandbox، مجوز اجرا، Manager/Subagent مطابق OpenCode؛ مستقل از Bridge job | Adapter هیچ Shell/tool اجرا نمی‌کند؛ هیچ ایجاد Session و هیچ قبول Bridge job؛ prompt با delivery queue | بازبینی استاتیک؛ چرخه واقعی ابزار و permission نیازمند پذیرش |
-| R15 / ۶ | Schedule و Occurrence مستقل، account/project/session، snapshot، revision، UTC، شناسه و شمارنده | Store schema v2، `idFor`، request_id، meta account، history؛ تست FIFO/ID، migration | تأیید محلی؛ عنوان از کشف Session، مالک از meta به‌جای ستون تکراری؛ تاریخچه زمان ثبت تأیید را نشان می‌دهد، نه زمان پذیرش ناشناخته سرور |
+| R15 / ۶ | Schedule و Occurrence مستقل، account/project/session، snapshot، revision، UTC، شناسه و شمارنده | Store schema v3، `idFor`، request_id، meta account، history؛ تست FIFO/ID، migration | تأیید محلی؛ عنوان از کشف Session، مالک از meta به‌جای ستون تکراری؛ تاریخچه زمان ثبت تأیید را نشان می‌دهد، نه زمان پذیرش ناشناخته سرور |
 | R16 / ۶،۸ | SQLite atomic، migration نسخه‌دار، restart و عدم بازپخش | Store BEGIN IMMEDIATE، unique(schedule_id,due)، WAL/FULL، `recover`؛ تست file DB، v1 migration، دو handle | تأیید محلی؛ قبل از upgrade پشتیبان‌گیری در حالت توقف |
 | R17 / ۷–۸ | FIFO در همان Session، claim اتمیک و سقف موازی حساب | Store `candidates/claim/promote`، Engine `concurrency/batch`؛ تست claim مستقیم، دو connection، due ties | تأیید محلی؛ race با کاربر/Bridge بیرون از قفل داخلی است؛ queue SDK باید زنده تست شود |
-| R18 / ۷،۱۰ | Session busy/inbox مشغول، بدون interrupt و انتظار | Adapter `preflight`: active + inbox + verify؛ `delivery:'queue'`؛ تست busy، عدم مصرف attempts در preflight | تأیید محلی؛ race واقعی و queue server نیازمند پذیرش |
+| R18 / ۷،۱۰ | Session busy/inbox مشغول، بدون interrupt و انتظار | Adapter `preflight`: active + inbox + verify؛ `delivery:'queue'`؛ تست busy، عدم مصرف attempts در preflight | تأیید محلی؛ guardهای اضافهٔ بخش ۵؛ race واقعی و queue server نیازمند پذیرش |
 | R19 / ۷–۸ | جلوگیری از ارسال در race edit/pause/delete | `checking` قبل از شبکهٔ ارسال، `promote` atomic revision/enabled predicate، stop-before-submit؛ تست pause/edit، abandoned occurrence | تأیید محلی؛ پس از dispatch نمی‌توان پیام را پس گرفت |
 | R20 / ۷–۸ | delivery vs execution، correlation و تاریخچه | Adapter `submit/findDelivery/execution`، Store `finish/noteExecution`، UI detail؛ تست ack exact ID/body، pagination و interleaving | تأیید محلی؛ نتیجهٔ idle واقعی و Gateway trace لازم |
 | R21 / ۸ | crash/timeout ambiguity، هیچ blind replay، reconciliation | request_id پایدار و مهاجرت ID قبلی، `recover/unknown/reconciled`؛ تست crash-before/after-submit، generic 409 و timeout، exact ack | تأیید محلی؛ exactly-once بیرونی تضمین نشده؛ نبود evidence = delivery_unknown |
@@ -41,7 +41,7 @@
 | R24 / ۸ | reboot/suspend، skip و latest-only catch-up، عدم burst | Store `materialize/setEnabled`، time `elapsed`؛ تست missed/coalescing، resume، interval | تأیید محلی؛ wake-from-suspend یا اجرای زمان دقیق تضمین نمی‌شود |
 | R25 / ۲،۸ | timezone IANA، UTC، DST و بازهٔ تاریخ | time `localToUtc/nextDue`؛ تست Tehran، DST gap/fold، روزانه/هفتگی؛ UI timezone | تأیید محلی؛ سال ۲۰۰۰–۲۱۰۰؛ موعد نامعتبر/دوپهلو رد یا در recurrence رد می‌شود |
 | R26 / ۸–۹ | تک فرآیند، stop/restart، قفل و مالکیت فایل | flock، فایل خصوصی، DB owner، Engine stop/fatal؛ تست recovery و دو DB connection | بازبینی استاتیک و تأیید محلی تراکنش؛ دو پروسه و systemd واقعی باید زنده تست شود |
-| R27 / ۹ | local-only API auth، CSRF، Host، عدم token در URL/لاگ | [http.mjs](../../scheduler/http.mjs)، serve loopback، cookie مجزا و TTL، logout revoke، CSP؛ تست auth، CSRF، spoof، expiry و replay | تأیید محلی؛ HTTP فقط loopback، امنیت سیستم‌عامل/کاربر شرط است |
+| R27 / ۹ | local-only API auth، CSRF، Host، عدم token در URL/لاگ | [http.mjs](../../scheduler/http.mjs)، serve loopback، cookie مجزا و TTL، logout revoke، CSP؛ تست auth، CSRF، spoof، expiry و replay | تأیید محلی؛ HTTP فقط loopback؛ portal opt-in یک‌بارمصرف و grant موقت طبق بخش ۵؛ امنیت سیستم‌عامل/کاربر شرط است |
 | R28 / ۹ | secrets خارج از DB/copy/log؛ داده خصوصی با مجوز محدود | scripts، serve 0700/0600، token جدا، raw error body ثبت نمی‌شود؛ copy محدود به spec و تأیید صریح | بازبینی استاتیک؛ SQLite رمزنگاری‌شده نیست؛ مالک لینوکس باید از فایل محافظت کند |
 | R29 / ۹،۱۱ | بودجهٔ منابع، retention، history و عملیات قابل تنظیم | [settings.mjs](../../scheduler/settings.mjs)، README جدول تنظیمات؛ test bounds، redaction و dedupe، fair rotation | تأیید محلی؛ redaction امن‌پاک‌کردن نیست و metadata را برای جلوگیری از ارسال دوباره حفظ می‌کند؛ ظرفیت دیسک محدود است |
 | R30 / ۱۰–۱۲ | شواهد جامع تست، build، نصب، مسیر واقعی و عدم ادعای پذیرش بدون trace | مجموعه تست، SDK serialization، typecheck/build، راهنمای live زیر | تست محلی موفق؛ تعریف پایان عملیاتی هنوز برقرار نشده چون OpenCode واقعی و Gateway در دسترس نبود |
@@ -65,7 +65,7 @@
 | F13 | متوسط — ردشدن 429 پیش از تحویل فقط یک Session را کند می‌کرد، نه provider معلوم همان حساب | منبع hold پایدار مستقل از hold ارثی و حتی حذف برنامه، backoff گزارش‌شده، بازبینی provider مشترک و release صریح؛ تست 429 و جلوگیری از hold چرخه‌ای |
 | F14 | وابستگی‌ها | نتیجهٔ اسکن و اصلاحات در بخش تست و امنیت ثبت شده‌اند. |
 
-## ۳. اجرای تست و محدودیت شواهد
+## ۳. اجرای تست و محدودیت شواهد (ممیزی اولیه پیش از توسعهٔ چند حساب)
 
 | اجرا | نتیجه نهایی محیط محلی |
 |---|---|
@@ -102,3 +102,45 @@
 | L08 | بررسی outcome, retry, history و account boundary روی نسخهٔ واقعی SDK/Server | exact ack/pagination/idle semantics، اجرای دوباره پس از restart بدون duplicate؛ تطبیق error taxonomy با Gateway واقعی |
 
 **نتیجهٔ ممیزی:** نواقص قابل شناسایی در کد Scheduler اصلاح شده‌اند؛ پذیرش عملیاتی کامل تا ثبت شواهد L01–L08 و بررسی هشدارهای وابستگی باقیمانده باز است. وضعیت تحویل نامشخص عمداً fail-closed باقی می‌ماند؛ هیچ تضمین exactly-once خارجی یا زمان reset حساب داده نمی‌شود.
+
+## ۵. ممیزی توسعهٔ چند حساب و انتخاب تنظیمات اجرا
+
+**مبنای توسعه:** commit ممیزی اولیه `2ad729b61790d5260f5677d43a69794b3802aa62` در همان PR #2. این بخش تکمیل‌کنندهٔ ۳۰ ردیف قبلی است؛ نسخهٔ schema فعلی ۳ است. جزئیات معماری در بخش ۱۳ سند اصلی.
+
+| شناسه | الزام | شواهد پیاده‌سازی و آزمون | نتیجه |
+|---|---|---|---|
+| M01 | سه یا بیشتر حساب مستقل، هرکدام چند Session و چند برنامه | [portal.mjs](../../scheduler/portal.mjs)، [portal-client.mjs](../../scheduler/public/portal-client.mjs)، [HTTP](../../scheduler/http.mjs)؛ سه HTTP server و DB مستقل حتی با project/session ID یکسان | تأیید محلی؛ سه حساب واقعی لازم |
+| M02 | انتخاب حساب، نمای کلی همهٔ زمان‌بندی‌ها، CRUD و حفظ پیش‌نویس مستقل | [portal.html](../../scheduler/public/portal.html)، [app.js](../../scheduler/public/app.js): account selector، metadata overview، account context و exclusive UI؛ تست portal CRUD و smoke DOM | تأیید محلی؛ نمای واقعی Desktop لازم |
+| M03 | جداسازی سرویس و دسترسی، عدم انتقال اعتبارنامهٔ دائمی | pairing code یک‌بارمصرف ۵ دقیقه‌ای فقط از local login، grant ۸ ساعته فقط حافظه، درخواست بدون cookie، exact Origin/Host/account identity، revoke grant مستقل و revoke همه توسط مالک | تأیید محلی؛ تست expiry/reuse/spoof/cross-account/revoke |
+| M04 | حفظ اجرای پس‌زمینه بدون portal و عدم proxy | portal static-only، API هر حساب مستقل، هیچ DB/credential server-side مرکزی؛ تست static asset only و logout بدون حذف schedule | تأیید محلی؛ user systemd و origin واقعی لازم |
+| M05 | Build/Plan و Agent واقعی از scope | [selection.mjs](../../scheduler/selection.mjs)، Adapter `catalog` با agent.list location، فیلتر primary/all غیرمخفی؛ تست catalog و SDK switchAgent | تأیید محلی؛ فهرست Agent واقعی لازم |
+| M06 | مدل و سطح استدلال (Variant) معتبر همان Provider | API model.list، مدل chat enabled، فهرست Variant، مدل/Agent default foreign رد می‌شود؛ تست schema/catalog/removed variant و SDK switchModel | تأیید محلی؛ نگاشت variant واقعی در Gateway لازم |
+| M07 | پیش‌فرض حفظ تنظیمات، Match-only در برابر Apply | انتخاب nullable با policy صریح؛ match هیچ switch نمی‌کند؛ apply با quiet window و guard؛ تست legacy/match/apply | تأیید محلی؛ رفتار واقعی switchها لازم |
+| M08 | snapshot مستقل، migration v2→v3، شواهد durable | [store.mjs](../../scheduler/store.mjs): selection/resolved/observed، configuration_events؛ تست ID/مهاجرت/رویدادها | تأیید محلی |
+| M09 | عدم تداخل با اجرای جاری و inbox | Adapter idleSnapshot، latest message، timestamps و بازه آرام؛ تست busy/inbox و تغییر snapshot در زمان catalog | تأیید محلی؛ race نهایی سرور atomic نیست |
+| M10 | عدم تداخل با ویرایش/توقف/حذف حین switch | Engine claimValid + beginConfiguration + recordConfiguration، guard قبل/بعد، pause/delete tests، حفظ hold حتی بعد از delete، بدون rollback | تأیید محلی؛ API خارجی CAS ندارد |
+| M11 | قطع ارتباط/crash در پیکربندی، retry و recovery | configuring → blocked_configuration نیازمند بازبینی؛ ثبت requested/verified/blocked، retry صریح و اصلاح binding ناقص SQL بازبینی؛ تست crash/abandon/retry | تأیید محلی |
+| M12 | صف مستقل Sessionها، عدم تغییر مدل قبل از اتمام کار قبلی، سقف account | FIFO و gate اجرای pending وابسته به selection؛ تست concurrent same session و other session | تأیید محلی؛ busy race واقعی لازم |
+| M13 | تحویل از اجرای مدل جدا؛ تشخیص تنظیم واقعی/نامشخص و عدم replay | اولین assistant منتسب به user message شناسه‌دار، resolved vs observed، configuration_review_required مستقل از 429، deadline؛ تست mismatch/unverified/ack | تأیید محلی؛ trace واقعی مدل/ابزار لازم |
+| M14 | launcher داخل OpenCode، مسیر مستقل local/portal | [gui.tsx](../../scheduler/plugin/src/gui.tsx) با دو Command و pill portal در صورت config؛ build و typecheck GUI | تأیید build؛ native GUI load واقعی لازم |
+| M15 | حفظ Account/Provider binding به Sub2API Plus و کنترل permission | فقط مدل same-provider انتخاب صریح، هیچ credential مستقیم ChatGPT/Gateway، هیچ permission override، مستند شرط عدم atomicity | بازبینی استاتیک + تست SDK؛ پذیرش Sub2API Plus واقعی باز است |
+
+### نتیجه تست این توسعه
+
+- `npm test`: **۸۴ تست موفق، ۰ ناموفق**؛ ۱۹ تست Bridge و ۶۵ تست Scheduler/HTTP/portal (۲۶ تست رگرسیون افزوده نسبت به ممیزی اولیهٔ ۵۸ تست).
+- `npm run test:scheduler` زیرمجموعهٔ ۶۵ تست Scheduler شامل سه سرویس، pairing، catalog، race، restart و migration.
+- `npm run typecheck`، `npm run build`، `npm run scheduler:build-plugin`، typecheck GUI: موفق.
+- smoke مکمل DOM خارج از suite مخزن: ورود local، ساخت کد اتصال، ایجاد دو برنامه، pause و revoke؛ portal سه حساب، انتخاب Agent/model/variant، نمای کلی، حفظ پیش‌نویس هنگام switch و logout حساب؛ هر دو موفق. این تست‌ها از پاسخ‌های کنترل‌شده SDK/HTTP و DOM محلی استفاده کرده‌اند، نه Chromium یا Desktop واقعی.
+- هیچ نسخهٔ SDK یا وابستگی در این توسعه تغییر نکرده؛ هشدارهای قبلی SDK GUI پابرجا هستند. هیچ دسترسی به حساب واقعی یا secret کاربر انجام نشد.
+
+### شواهد پذیرش زنده افزوده
+
+| ID | سناریو | معیار پذیرش واقعی |
+|---|---|---|
+| L09 | سه Linux owner و OpenCode server مستقل، portal روی loopback، اتصال یک‌بارمصرف و کنترل مجوز | هر حساب ۳ یا چند Session و scheduleهای مستقل، هیچ دسترسی بدون pairing و هیچ Provider/account fallback؛ لغو grant حساب B به A/C یا وظایف background اثر نگذارد |
+| L10 | Build/Plan و چند مدل/Variant واقعاً ارائه‌شده توسط Sub2API Plus | فهرست واقعی SDK، انتخاب و تأیید همان مدل/Variant در پیام assistant و trace غیرحساس Gateway؛ در صورت عدم پشتیبانی توقف بدون جایگزین |
+| L11 | دستی هم‌زمان در OpenCode: تغییر Agent، تغییر مدل، شروع prompt و pause/edit/delete حین آماده‌سازی | هیچ switch بعد از تشخیص تداخل، ثبت رویداد و blocked_configuration، بدون ارسال مبهم یا rollback کور؛ بررسی پنجرهٔ race خارجی پیش از ادعای قفل سراسری |
+| L12 | چند موعد هم‌زمان با انتخاب متفاوت در همان Session، restart وسط configuration و پس از prompt | FIFO و انتظار پایان مشاهدهٔ قبلی، recovery دستی برای configuration، reconciliation پیام و عدم تکرار، hold مستقل در mismatch |
+| L13 | portal و local GUI launcher در OpenCode Desktop نصب شده و سیستم واقعی | دو command، pill، گزینه‌های واقعی، overview و انتخاب حساب/Session، همهٔ برنامه‌ها پس از بسته‌شدن portal و OpenCode UI در account service باقی بمانند |
+
+**مرز اثبات:** SDK نصب‌شده دستورات switchAgent و switchModel را جدا از prompt می‌فرستد؛ endpoint اتمیک شرطی برای مجموعهٔ این تغییرات در قرارداد بررسی‌شده وجود ندارد. کنترل optimistic activity و قفل داخلی Scheduler احتمال تداخل را کاهش می‌دهند و در صورت شناسایی تداخل fail-closed عمل می‌کنند، ولی race نهایی با client خارجی را به‌طور مطلق حذف نمی‌کنند. فقط پیاده‌سازی و تست محلی تأیید شده است؛ پذیرش L01–L13 نیازمند دستگاه کاربر و Gateway واقعی است.

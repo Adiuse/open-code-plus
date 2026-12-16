@@ -3,6 +3,7 @@ import { resolve, dirname, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OpenCode } from '@opencode/client';
 import { loadConfig } from '../src/config.ts';
+import { ConfigurationError,parseSelection,configOf,catalogOf,targetFor,sameModel,sameConfiguration } from './selection.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const messageId = o => o.request_id || 'msg_' + o.id; // preserve v1 and reconciled IDs
@@ -11,6 +12,7 @@ const codeOf = e => e?.status ?? e?.statusCode ?? e?.response?.status;
 const tagOf = e => e?._tag ?? e?.name;
 export function reasonFor(error) {
   const code = codeOf(error), tag = tagOf(error), m = String(error?.message ?? '');
+  if (error instanceof ConfigurationError) return 'blocked_configuration';
   if (error instanceof DestinationError || code === 404 || ['SessionNotFoundError','LocationNotFoundError'].includes(tag)) return 'blocked_destination';
   if ([401,403].includes(code) || ['UnauthorizedError','ForbiddenError'].includes(tag) || /\b(?:401|403)\b/.test(m)) return 'blocked_authentication';
   if (code === 429 || tag === 'RateLimitError' || /\b429\b|rate.limit|usage limit|quota exceeded/i.test(m)) return 'blocked_usage_limit';
@@ -45,6 +47,8 @@ export async function readAccount() {
 function validForScope(info, directory, scope, sessionId) {
   return info?.id === sessionId && scope.dirs.includes(directory) && !info.time?.archived;
 }
+const sameActivity=(a,b)=>a.lastMessage===b.lastMessage&&a.busy===b.busy&&a.idle===b.idle;
+const sameFence=(a,b)=>sameConfiguration(a,b)&&sameActivity(a,b)&&a.updated===b.updated;
 const providerOf = info => typeof info?.model?.providerID === 'string' && info.model.providerID.length <= 200 ? info.model.providerID : null;
 function matchInbox(x, o, id) { return x?.id === id && x.sessionID === o.session && x.type === 'user' && x.payload?.text === o.body; }
 function executionError(err) {
@@ -59,10 +63,10 @@ function executionError(err) {
 }
 
 export class Adapter {
-  constructor(account,password, { timeoutMs = 10000, maxListPages = 100, maxHistoryPages = 20, executionDeadlineMs = 24 * 3600000 } = {}) {
+  constructor(account,password, { timeoutMs = 10000, maxListPages = 100, maxHistoryPages = 20, executionDeadlineMs = 24 * 3600000, selectionQuietMs=1000 } = {}) {
     if (!password || password.length < 16) throw new Error('Missing account credential');
     this.account = account; this.timeoutMs = timeoutMs; this.maxListPages = maxListPages;
-    this.maxHistoryPages = maxHistoryPages; this.executionDeadlineMs = executionDeadlineMs;
+    this.maxHistoryPages = maxHistoryPages; this.executionDeadlineMs = executionDeadlineMs;this.selectionQuietMs=selectionQuietMs;
     this.client = OpenCode.make({ baseUrl:account.baseUrl, headers:{authorization:'Basic '+Buffer.from('opencode:'+password).toString('base64')} });
     this.warnings = [];
   }
@@ -106,7 +110,7 @@ export class Adapter {
           if (!Array.isArray(page.data)) throw new Error('Invalid session list');
           for (const s of page.data) {
             let d; try { d=await realpath(s.location.directory); } catch { continue; }
-            if (typeof s.id==='string' && p.dirs.includes(d) && !s.time?.archived) sessions.set(s.id,{id:s.id,title:s.title||s.id,provider:providerOf(s)});
+            if (typeof s.id==='string' && p.dirs.includes(d) && !s.time?.archived) sessions.set(s.id,{id:s.id,title:s.title||s.id,provider:providerOf(s),...configOf(s)});
           }
           cursor=page.cursor?.next;
           if(!cursor) break;
@@ -118,6 +122,87 @@ export class Adapter {
       out.push({id:p.id,name:p.name,sessions:[...sessions.values()]});
     }
     return out;
+  }
+  // The SDK exposes separate switch endpoints, not an atomic switch-and-prompt.
+  // Read only what is needed; never return model/provider headers or credentials.
+  async catalog(project,session) {
+    const info=await this.verify(project,session), current=configOf(info);
+    const location={directory:info.location.directory};
+    const [a,m]=await Promise.all([this.client.agent.list({location},this.opts()),this.client.model.list({location,types:['chat']},this.opts())]);
+    const latest=await this.verify(project,session);
+    if(!sameConfiguration(current,configOf(latest)))throw new ConfigurationError('catalog_selection_changed');
+    return {current,...catalogOf(a.data,m.data,current.model?.providerID)};
+  }
+  async validateSelection(project,session,value) {
+    const selection=parseSelection(value);if(!selection)return;
+    const c=await this.catalog(project,session);
+    targetFor(selection,c.current,c);
+  }
+  async idleSnapshot(o) {
+    const info=await this.verify(o.project,o.session);
+    const first=configOf(info), time=info.time;
+    if(!first.agent||!first.model||!Number.isFinite(time?.updated))throw new ConfigurationError('configuration_snapshot_unavailable');
+    const page=await this.client.message.list({sessionID:o.session,limit:1,order:'desc'},this.opts());
+    if(!Array.isArray(page.data)||page.data.some(m=>typeof m?.id!=='string'))throw new ConfigurationError('history_snapshot_unavailable');
+    const active=await this.client.session.active(this.opts());
+    if(!active||typeof active!=='object'||Array.isArray(active)||Object.values(active).some(x=>x?.type!=='running'))throw new ConfigurationError('activity_unknown');
+    if(Object.hasOwn(active,o.session))return null;
+    const inbox=await this.client.session.inbox.list({sessionID:o.session},this.opts());
+    if(!Array.isArray(inbox))throw new ConfigurationError('inbox_unknown');
+    if(inbox.length)return null;
+    const last=await this.verify(o.project,o.session);
+    if(!sameConfiguration(first,configOf(last))||last.time?.updated!==time.updated||last.time?.busy!==time.busy||last.time?.idle!==time.idle)throw new ConfigurationError('concurrent_session_change');
+    return {...first,updated:time.updated,busy:time.busy??null,idle:time.idle??null,lastMessage:page.data[0]?.id??null};
+  }
+  async planSelection(o) {
+    const selection=parseSelection(o.selection);
+    if(!selection)throw new ConfigurationError('selection_missing');
+    const snapshot=await this.idleSnapshot(o);
+    if(!snapshot)return {status:'queued_busy'};
+    const catalog=await this.catalog(o.project,o.session);
+    const target=targetFor(selection,snapshot,catalog);
+    if(this.selectionQuietMs>0)await new Promise(r=>setTimeout(r,this.selectionQuietMs));
+    const latest=await this.idleSnapshot(o);
+    if(!latest)return {status:'queued_busy',provider:snapshot.model.providerID};
+    if(!sameFence(snapshot,latest))throw new ConfigurationError('concurrent_session_change');
+    if(selection.policy==='match'&&!sameConfiguration(snapshot,target))throw new ConfigurationError('selection_does_not_match');
+    return {status:'ready',snapshot,target,agentDefault:catalog.agents.find(a=>a.id===target.agent)?.model??null,provider:target.model.providerID};
+  }
+  async applySelection(o,plan,allowed,record=()=>true) {
+    const check=()=>{if(!allowed())throw new ConfigurationError('schedule_changed_during_configuration');};
+    const log=(phase,detail)=>{if(!record(phase,detail))throw new ConfigurationError('schedule_changed_during_configuration');};
+    let previous=plan.snapshot;
+    const target=plan.target;
+    const current=async()=>{
+      check();const next=await this.idleSnapshot(o);check();
+      if(!next)throw new ConfigurationError('session_busy_during_configuration');
+      return next;
+    };
+    const before=async()=>{
+      const next=await current();
+      if(!sameFence(previous,next))throw new ConfigurationError('concurrent_session_change');
+      return next;
+    };
+    const after=async(expected,alternateModel=null)=>{
+      const next=await current();
+      // Only the intended setting may change. Activity timestamps and latest message must not.
+      if((!sameConfiguration(next,expected)&&!(alternateModel&&next.agent===expected.agent&&sameModel(next.model,alternateModel)))||!sameActivity(previous,next))throw new ConfigurationError('configuration_changed_or_user_activity');
+      previous=next;
+    };
+    if(previous.agent!==target.agent){
+      await before();check();log('agent_requested',{agent:target.agent});check();
+      await this.client.session.switchAgent({sessionID:o.session,agent:target.agent},this.opts());
+      await after({agent:target.agent,model:previous.model},plan.agentDefault?.providerID===previous.model.providerID?plan.agentDefault:null);log('agent_verified',configOf(previous));
+    }
+    if(!sameModel(previous.model,target.model)){
+      await before();check();log('model_requested',target.model);check();
+      await this.client.session.switchModel({sessionID:o.session,model:target.model},this.opts());
+      await after({agent:previous.agent,model:target.model});log('model_verified',configOf(previous));
+    }
+    // Final activity/settings fence, even for match-only and no-op selections.
+    await before();check();
+    if(!sameConfiguration(previous,target))throw new ConfigurationError('selection_not_confirmed');
+    log('final_verified',target);check();return target;
   }
   async preflight(o) {
     const info=await this.verify(o.project,o.session);
@@ -158,22 +243,27 @@ export class Adapter {
       if(Array.isArray(inbox)&&inbox.some(x=>matchInbox(x,o,messageId(o)))) return {status:'pending'};
       return {status:'unknown',reason:exhausted?'delivered_message_not_in_history':'history_page_budget_exhausted'};
     }
-    let provider=o.provider||null;
+    let provider=o.provider||null, observed=null, mismatch=false;
+    const expected=o.resolved_selection?JSON.parse(o.resolved_selection):null;
+    const withObserved=result=>({...result,...(observed?{observed,mismatch}:{})});
     for(const m of after.reverse()) {
-      if(m.type==='user')return {status:'unknown',reason:'another_user_message'};
-      if(m.type==='assistant')provider=providerOf(m)||provider;
+      if(m.type==='user')return withObserved({status:'unknown',reason:'another_user_message'});
+      if(m.type==='assistant'){
+        provider=providerOf(m)||provider;
+        if(expected&&!observed){observed=configOf(m);mismatch=!sameConfiguration(expected,observed);}
+      }
       if(m.type==='idle'){
         const err=m.error;
         const classified=executionError(err);
         if(classified==='blocked_usage_limit') {
           const delay=err.retryAfterMs;
-          return {status:'blocked_usage_limit',reason:'provider_limit',provider,retryUntil:typeof delay==='number'&&Number.isFinite(delay)&&delay>0?Math.max(now,(m.time?.created??now)+delay):null};
+          return withObserved({status:'blocked_usage_limit',reason:'provider_limit',provider,retryUntil:typeof delay==='number'&&Number.isFinite(delay)&&delay>0?Math.max(now,(m.time?.created??now)+delay):null});
         }
-        if(classified)return {status:classified,reason:'provider_'+classified,provider};
-        return {status:m.outcome==='succeeded'?'succeeded':m.outcome==='interrupted'?'interrupted':m.outcome==='failed'?'failed':'unknown',reason:m.outcome||'unrecognized_idle',provider};
+        if(classified)return withObserved({status:classified,reason:'provider_'+classified,provider});
+        return withObserved({status:m.outcome==='succeeded'?(expected&&!observed?'unknown':mismatch?'configuration_mismatch':'succeeded'):m.outcome==='interrupted'?'interrupted':m.outcome==='failed'?'failed':'unknown',reason:expected&&!observed?'selection_execution_not_observed':mismatch?'execution_selection_mismatch':m.outcome||'unrecognized_idle',provider});
       }
     }
-    return now-(o.updated??o.created??now)>(this.executionDeadlineMs??86400000)?{status:'unknown',reason:'execution_observation_timeout',provider}:{status:'pending',provider};
+    return withObserved(now-(o.updated??o.created??now)>(this.executionDeadlineMs??86400000)?{status:'unknown',reason:'execution_observation_timeout',provider}:{status:'pending',provider});
   }
   async findDelivery(o) {
     await this.verify(o.project,o.session);

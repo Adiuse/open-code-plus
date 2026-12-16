@@ -4,8 +4,8 @@ import { chmodSync } from 'node:fs';
 import { elapsed } from './time.mjs';
 
 const WAITING = "'scheduled','queued_busy','blocked_usage_limit','blocked_unavailable'";
-const BLOCKED = "'blocked_authentication','blocked_destination'";
-const PENDING = WAITING + `,${BLOCKED},'checking','dispatching','delivery_unknown'`;
+const BLOCKED = "'blocked_authentication','blocked_destination','blocked_configuration'";
+const PENDING = WAITING + `,${BLOCKED},'checking','configuring','dispatching','delivery_unknown'`;
 const TERMINAL = "'delivered','missed','cancelled','failed'";
 const MAX_TIME = Number.MAX_SAFE_INTEGER;
 const idFor = (id, due) => createHash('sha256').update(`${id}:${due}`).digest('hex');
@@ -29,7 +29,7 @@ export class Store {
       this.db.close(); throw new Error('Store belongs to another account');
     }
     this.db.prepare('INSERT OR IGNORE INTO meta VALUES (?,?)').run('schemaVersion', '1');
-    const version = this.db.prepare("SELECT value FROM meta WHERE key='schemaVersion'").get().value;
+    let version = this.db.prepare("SELECT value FROM meta WHERE key='schemaVersion'").get().value;
     if (version === '1') {
       this.tx(() => {
         this.db.exec(`ALTER TABLE occurrences ADD COLUMN request_id TEXT;
@@ -43,7 +43,21 @@ export class Store {
           CREATE INDEX IF NOT EXISTS occurrence_schedule_idx ON occurrences(schedule_id,status,due);
           UPDATE meta SET value='2' WHERE key='schemaVersion';`);
       });
-    } else if (version !== '2') {
+      version='2';
+    }
+    if(version==='2'){
+      this.tx(()=>{this.db.exec(`ALTER TABLE occurrences ADD COLUMN selection TEXT;
+        ALTER TABLE occurrences ADD COLUMN resolved_selection TEXT;
+        ALTER TABLE occurrences ADD COLUMN observed_selection TEXT;
+        ALTER TABLE occurrences ADD COLUMN configuration_mismatch INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE occurrences ADD COLUMN configuration_review_required INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE occurrences ADD COLUMN configuration_reviewed_at INTEGER;
+        CREATE TABLE configuration_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,occurrence_id TEXT NOT NULL REFERENCES occurrences(id),phase TEXT NOT NULL,detail TEXT,created INTEGER NOT NULL);
+        CREATE INDEX configuration_events_occurrence ON configuration_events(occurrence_id,seq);
+        UPDATE meta SET value='3' WHERE key='schemaVersion';`);});
+      version='3';
+    }
+    if (version !== '3') {
       this.db.close(); throw new Error('Unsupported scheduler database schema version');
     }
   }
@@ -60,7 +74,7 @@ export class Store {
       FROM schedules s WHERE deleted=0 ORDER BY created,id`).all().map(r => this.row(r));
   }
   history(limit = 200, offset = 0) {
-    return this.db.prepare(`SELECT id,schedule_id,revision,project,session,due,status,attempts,failures,next_attempt,reason,request_id,remote_id,provider,quota_hold_until,execution_status,execution_reason,retry_until,created,updated FROM occurrences ORDER BY due DESC,id DESC LIMIT ? OFFSET ?`).all(limit, offset).map(r => ({ ...r, accountId: this.account }));
+    return this.db.prepare(`SELECT id,schedule_id,revision,project,session,due,status,attempts,failures,next_attempt,reason,request_id,remote_id,provider,quota_hold_until,selection,resolved_selection,observed_selection,configuration_mismatch,configuration_review_required,configuration_reviewed_at,execution_status,execution_reason,retry_until,created,updated FROM occurrences ORDER BY due DESC,id DESC LIMIT ? OFFSET ?`).all(limit, offset).map(r => ({ ...r, selection:r.selection?JSON.parse(r.selection):null,resolved_selection:r.resolved_selection?JSON.parse(r.resolved_selection):null,observed_selection:r.observed_selection?JSON.parse(r.observed_selection):null,configuration_events:this.configurationEvents(r.id),accountId: this.account }));
   }
   create(spec, first, now) {
     const id = randomUUID();
@@ -74,13 +88,13 @@ export class Store {
     return row;
   }
   cancelPending(id, now, reason) {
-    this.db.prepare(`UPDATE occurrences SET status='cancelled',reason=?,updated=? WHERE schedule_id=? AND status IN (${WAITING},${BLOCKED},'checking')`).run(reason, now, id);
+    this.db.prepare(`UPDATE occurrences SET status='cancelled',reason=?,updated=? WHERE schedule_id=? AND status IN (${WAITING},'blocked_authentication','blocked_destination','checking')`).run(reason, now, id);
   }
   replace(id, rev, spec, first, now) {
     return this.tx(() => {
       this.assertEditable(id, rev);
       const existing=this.db.prepare('SELECT status,attempts,reason,quota_hold_until FROM occurrences WHERE schedule_id=? AND due=?').get(id,first);
-      if(existing&&(existing.attempts>0||existing.quota_hold_until>now||['dispatching','delivered','delivery_unknown','missed','failed'].includes(existing.status)||(existing.status==='cancelled'&&existing.reason!=='edited')))throw new Error('Schedule already has an attempted or completed occurrence at that time; choose a different time');
+      if(existing&&(existing.attempts>0||existing.quota_hold_until>now||['configuring','blocked_configuration','dispatching','delivered','delivery_unknown','missed','failed'].includes(existing.status)||(existing.status==='cancelled'&&existing.reason!=='edited')))throw new Error('Schedule already has an attempted or completed occurrence at that time; choose a different time');
       this.cancelPending(id, now, 'edited');
       this.db.prepare('UPDATE schedules SET spec=?,revision=revision+1,next_due=?,updated=? WHERE id=?').run(JSON.stringify(spec), first, now, id);
       return this.get(id);
@@ -112,6 +126,8 @@ export class Store {
     // Only the exclusive account service lock holder recovers claims.
     this.tx(() => {
       this.db.prepare("UPDATE occurrences SET status='scheduled',reason='restart_before_submit',next_attempt=?,updated=? WHERE status='checking'").run(now, now);
+      for(const o of this.db.prepare("SELECT id FROM occurrences WHERE status='configuring'").all())this.event(o.id,'configuration_interrupted',{reason:'restart'},now);
+      this.db.prepare("UPDATE occurrences SET status='blocked_configuration',reason='restart_during_configuration_review_required',next_attempt=?,updated=? WHERE status='configuring'").run(MAX_TIME,now);
       this.db.prepare("UPDATE occurrences SET status='delivery_unknown',reason='restart_during_dispatch',reconcile_checked=NULL,updated=? WHERE status='dispatching'").run(now);
     });
   }
@@ -125,9 +141,9 @@ export class Store {
         }
         const permitted = canCatchUp(spec, due, now);
         // An edited unsent occurrence may reuse its identity; no confirmed/unknown send can be overwritten.
-        this.db.prepare(`INSERT INTO occurrences(id,schedule_id,revision,project,session,body,due,status,next_attempt,reason,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(schedule_id,due) DO UPDATE SET revision=excluded.revision,project=excluded.project,session=excluded.session,body=excluded.body,status=excluded.status,next_attempt=excluded.next_attempt,reason=excluded.reason,updated=excluded.updated,attempts=0,failures=0,provider=NULL,claim_revision=NULL
-          WHERE occurrences.status='cancelled' AND occurrences.reason='edited' AND occurrences.attempts=0`).run(idFor(r.id, due), r.id, r.revision, spec.projectId, spec.sessionId, permitted ? spec.message : '', due, permitted ? 'scheduled' : 'missed', now, permitted ? null : 'outside_catchup_window', now, now);
+        this.db.prepare(`INSERT INTO occurrences(id,schedule_id,revision,project,session,body,due,status,next_attempt,reason,created,updated,selection) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(schedule_id,due) DO UPDATE SET revision=excluded.revision,project=excluded.project,session=excluded.session,body=excluded.body,status=excluded.status,next_attempt=excluded.next_attempt,reason=excluded.reason,updated=excluded.updated,attempts=0,failures=0,provider=NULL,claim_revision=NULL,selection=excluded.selection,resolved_selection=NULL
+          WHERE occurrences.status='cancelled' AND occurrences.reason='edited' AND occurrences.attempts=0`).run(idFor(r.id, due), r.id, r.revision, spec.projectId, spec.sessionId, permitted ? spec.message : '', due, permitted ? 'scheduled' : 'missed', now, permitted ? null : 'outside_catchup_window', now, now, spec.selection?JSON.stringify(spec.selection):null);
         this.db.prepare('UPDATE schedules SET next_due=?,updated=? WHERE id=?').run(next, now, r.id);
       }
       return rows.length;
@@ -135,26 +151,50 @@ export class Store {
   }
   candidates(now, batch = 30) {
     return this.db.prepare(`SELECT o.* FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE s.enabled=1 AND s.deleted=0 AND o.status IN (${WAITING}) AND o.next_attempt<=?
-      AND NOT EXISTS(SELECT 1 FROM occurrences p JOIN schedules ps ON ps.id=p.schedule_id WHERE p.session=o.session AND p.id<>o.id AND ((p.status IN ('checking','dispatching','delivery_unknown')) OR (ps.enabled=1 AND ps.deleted=0 AND p.status IN (${WAITING},${BLOCKED}) AND (p.due<o.due OR (p.due=o.due AND p.id<o.id))))) ORDER BY o.due,o.id LIMIT ?`).all(now, batch);
+      AND NOT EXISTS(SELECT 1 FROM occurrences p JOIN schedules ps ON ps.id=p.schedule_id WHERE p.session=o.session AND p.id<>o.id AND ((p.status IN ('checking','configuring','blocked_configuration','dispatching','delivery_unknown') OR (p.status='delivered' AND (p.configuration_review_required=1 OR (p.execution_status='pending' AND (p.selection IS NOT NULL OR o.selection IS NOT NULL))))) OR (ps.enabled=1 AND ps.deleted=0 AND p.status IN (${WAITING},${BLOCKED}) AND (p.due<o.due OR (p.due=o.due AND p.id<o.id))))) ORDER BY o.due,o.id LIMIT ?`).all(now, batch);
   }
   claim(id, now) {
     return this.tx(() => {
       const row = this.db.prepare(`SELECT o.*,s.revision AS current_revision FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE o.id=? AND s.enabled=1 AND s.deleted=0 AND o.status IN (${WAITING}) AND o.next_attempt<=?`).get(id, now);
       if (!row) return null;
-      const blocked = this.db.prepare(`SELECT 1 FROM occurrences p JOIN schedules ps ON ps.id=p.schedule_id WHERE p.session=? AND p.id<>? AND (p.status IN ('checking','dispatching','delivery_unknown') OR (ps.enabled=1 AND ps.deleted=0 AND p.status IN (${WAITING},${BLOCKED}) AND (p.due<? OR (p.due=? AND p.id<?))))`).get(row.session, id, row.due, row.due, id);
+      const blocked = this.db.prepare(`SELECT 1 FROM occurrences p JOIN schedules ps ON ps.id=p.schedule_id WHERE p.session=? AND p.id<>? AND (p.status IN ('checking','configuring','blocked_configuration','dispatching','delivery_unknown') OR (p.status='delivered' AND (p.configuration_review_required=1 OR (p.execution_status='pending' AND (p.selection IS NOT NULL OR ? IS NOT NULL)))) OR (ps.enabled=1 AND ps.deleted=0 AND p.status IN (${WAITING},${BLOCKED}) AND (p.due<? OR (p.due=? AND p.id<?))))`).get(row.session, id, row.selection, row.due, row.due, id);
       if (blocked) return null;
       this.db.prepare("UPDATE occurrences SET status='checking',claim_revision=?,updated=? WHERE id=?").run(row.current_revision, now, id);
       return { ...row, status: 'checking', claim_revision: row.current_revision };
     });
   }
+  claimValid(id,rev) {
+    return !!this.db.prepare("SELECT 1 FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE o.id=? AND o.status IN ('checking','configuring') AND s.enabled=1 AND s.deleted=0 AND o.claim_revision=? AND s.revision=?").get(id,rev,rev);
+  }
+  event(id,phase,detail,now){
+    this.db.prepare("INSERT INTO configuration_events(occurrence_id,phase,detail,created) VALUES(?,?,?,?)").run(id,phase,detail?JSON.stringify(detail):null,now);
+  }
+  configurationEvents(id){
+    return this.db.prepare("SELECT phase,detail,created FROM configuration_events WHERE occurrence_id=? ORDER BY seq DESC LIMIT 20").all(id).reverse().map(e=>({...e,detail:e.detail?JSON.parse(e.detail):null}));
+  }
+  recordConfiguration(id,rev,phase,detail,now){
+    if(!['agent_requested','agent_verified','model_requested','model_verified','final_verified'].includes(phase))throw new Error('Invalid configuration phase');
+    return this.tx(()=>{if(!this.claimValid(id,rev)||this.getOccurrence(id).status!=='configuring')return false;this.event(id,phase,detail,now);return true;});
+  }
+  beginConfiguration(id,rev,target,now) {
+    return this.tx(()=>{
+      if(!this.claimValid(id,rev))return false;
+      const changed=this.db.prepare("UPDATE occurrences SET status='configuring',resolved_selection=?,updated=? WHERE id=? AND status='checking'").run(JSON.stringify(target),now,id).changes===1;
+      if(changed)this.event(id,'configuration_started',target,now);return changed;
+    });
+  }
+  blockConfiguration(id,reason,now) {
+    return this.tx(()=>{const changed=this.db.prepare("UPDATE occurrences SET status='blocked_configuration',reason=?,next_attempt=?,updated=? WHERE id=? AND status IN ('checking','configuring')").run(reason,MAX_TIME,now,id).changes===1;if(changed)this.event(id,'configuration_blocked',{reason},now);return changed;});
+  }
   // Called immediately before the only external prompt. Persist a stable ID and actual submit attempt.
-  promote(id, expectedRevision, provider, now) {
+  promote(id, expectedRevision, provider, now, resolved=null) {
     return this.tx(() => {
-      const row = this.db.prepare(`SELECT o.*,s.revision AS current_revision FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE o.id=? AND o.status='checking' AND s.enabled=1 AND s.deleted=0 AND o.claim_revision=? AND s.revision=?`).get(id, expectedRevision, expectedRevision);
+      const row = this.db.prepare(`SELECT o.*,s.revision AS current_revision FROM occurrences o JOIN schedules s ON s.id=o.schedule_id WHERE o.id=? AND o.status IN ('checking','configuring') AND s.enabled=1 AND s.deleted=0 AND o.claim_revision=? AND s.revision=?`).get(id, expectedRevision, expectedRevision);
       if (!row) return null;
       const requestId = row.request_id || makeRequestId(id, now);
-      this.db.prepare("UPDATE occurrences SET status='dispatching',request_id=?,provider=?,attempts=attempts+1,updated=? WHERE id=?").run(requestId, provider || null, now, id);
-      return { ...row, status: 'dispatching', request_id: requestId, provider: provider || null, attempts: row.attempts + 1 };
+      this.db.prepare("UPDATE occurrences SET status='dispatching',request_id=?,provider=?,attempts=attempts+1,resolved_selection=COALESCE(?,resolved_selection),updated=? WHERE id=?").run(requestId, provider || null,resolved?JSON.stringify(resolved):null,now, id);
+      if(resolved)this.event(id,'configuration_confirmed',resolved,now);
+      return { ...row, status: 'dispatching', request_id: requestId, provider: provider || null, resolved_selection:resolved?JSON.stringify(resolved):row.resolved_selection, attempts: row.attempts + 1 };
     });
   }
   defer(id, status, now, { reason = status, next = now, failure = false, provider = null } = {}) {
@@ -176,7 +216,7 @@ export class Store {
     return this.db.prepare("SELECT * FROM occurrences WHERE status='delivered' AND execution_status='pending' AND (execution_checked IS NULL OR execution_checked<=?) ORDER BY COALESCE(execution_checked,0),due,id LIMIT ?").all(now - 30000, limit);
   }
   noteExecution(id, result, now) {
-    this.db.prepare("UPDATE occurrences SET execution_status=?,execution_reason=?,retry_until=?,execution_checked=?,provider=COALESCE(?,provider) WHERE id=? AND status='delivered' AND execution_status='pending'").run(result.status, result.reason ?? null, result.retryUntil ?? null, now, result.provider || null, id);
+    this.db.prepare("UPDATE occurrences SET execution_status=?,execution_reason=?,retry_until=?,execution_checked=?,provider=COALESCE(?,provider),observed_selection=COALESCE(?,observed_selection),configuration_mismatch=CASE WHEN ?=1 THEN 1 ELSE configuration_mismatch END,configuration_review_required=CASE WHEN ?=1 OR (resolved_selection IS NOT NULL AND ?='unknown') THEN 1 ELSE configuration_review_required END WHERE id=? AND status='delivered' AND execution_status='pending'").run(result.status, result.reason ?? null, result.retryUntil ?? null, now, result.provider || null,result.observed?JSON.stringify(result.observed):null,result.mismatch?1:0,result.mismatch?1:0,result.status,id);
   }
   usageHold(session, now, provider = null, excludeId = '') {
     // Includes explicitly rejected prompts as well as an attributable model failure.
@@ -192,6 +232,9 @@ export class Store {
     return this.tx(() => {
       const o = this.getOccurrence(id);
       if (!o) throw new Error('Occurrence not found');
+      if(action==='ack_configuration'&&o.status==='delivered'&&o.configuration_review_required===1&&o.execution_status!=='pending'){
+        this.db.prepare("UPDATE occurrences SET configuration_review_required=0,configuration_reviewed_at=? WHERE id=?").run(now,id);this.event(id,'execution_selection_reviewed',null,now);return;
+      }
       if (action === 'release' && o.status === 'delivered' && o.execution_status === 'blocked_usage_limit') {
         this.db.prepare("UPDATE occurrences SET execution_status='usage_limit_acknowledged',execution_checked=? WHERE id=?").run(now, id);
         this.wakeInherited(o,now);
@@ -201,14 +244,14 @@ export class Store {
         this.db.prepare("UPDATE occurrences SET quota_hold_until=NULL,next_attempt=CASE WHEN status='blocked_usage_limit' THEN ? ELSE next_attempt END WHERE id=?").run(now,id);
         this.wakeInherited(o,now);return;
       }
-      if (action === 'abandon' && ['delivery_unknown','blocked_authentication','blocked_destination','blocked_usage_limit','blocked_unavailable','queued_busy','scheduled','checking'].includes(o.status)) {
-        this.db.prepare("UPDATE occurrences SET status='cancelled',reason='abandoned_by_user',updated=? WHERE id=?").run(now, id);return;
+      if (action === 'abandon' && ['delivery_unknown','blocked_authentication','blocked_destination','blocked_usage_limit','blocked_unavailable','blocked_configuration','queued_busy','scheduled','checking'].includes(o.status)) {
+        this.db.prepare("UPDATE occurrences SET status='cancelled',reason='abandoned_by_user',updated=? WHERE id=?").run(now, id);if(o.status==='blocked_configuration')this.event(id,'configuration_abandoned',null,now);return;
       }
-      if (action === 'retry' && ['blocked_authentication','blocked_destination','blocked_usage_limit','blocked_unavailable'].includes(o.status)) {
+      if (action === 'retry' && ['blocked_authentication','blocked_destination','blocked_usage_limit','blocked_unavailable','blocked_configuration'].includes(o.status)) {
         if(o.quota_hold_until>now)throw new Error('Action not permitted before the recorded usage limit clears; acknowledge the reset first');
         const s = this.get(o.schedule_id);
         if (!s || s.deleted || !s.enabled) throw new Error('Schedule is paused or deleted; enable before retry');
-        this.db.prepare("UPDATE occurrences SET status='scheduled',failures=0,next_attempt=?,reason='retry_requested',updated=? WHERE id=?").run(now, id);if(o.status==='blocked_usage_limit')this.wakeInherited(o,now);return;
+        this.db.prepare("UPDATE occurrences SET status='scheduled',failures=0,next_attempt=?,reason='retry_requested',resolved_selection=NULL,updated=? WHERE id=?").run(now,now,id);if(o.status==='blocked_usage_limit')this.wakeInherited(o,now);if(o.status==='blocked_configuration')this.event(id,'configuration_retry_requested',null,now);return;
       }
       throw new Error('Action not permitted for this occurrence');
     });

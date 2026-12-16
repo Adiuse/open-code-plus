@@ -3,7 +3,7 @@
 **وضعیت:** مشخصات معماری و پیاده‌سازی ممیزی‌شدهٔ Scheduler در همین PR؛ آزمون زنده در محیط کاربر و پذیرش کامل Sub2API Plus همچنان لازم است. راهنمای نصب: [Scheduler README](../../scheduler/README.md). [ماتریس ممیزی استاتیک و پذیرش](opencode-session-scheduler-audit-fa.md).
 
 **مخزن:** Adiuse/open-code-plus  
-**مبنای معماری:** README نسخه 0.3.1 و [PR #1 — Account/Project/Task Architecture](https://github.com/Adiuse/open-code-plus/pull/1). این سند مستقل است و بدون تغییر سند PR #1 یا کد فعلی ارائه می‌شود.
+**مبنای معماری:** README نسخه 0.3.1 و [PR #1 — Account/Project/Task Architecture](https://github.com/Adiuse/open-code-plus/pull/1). این سند مستقل است و بدون تغییر سند PR #1 یا مرزهای آن توسعه یافته است.
 
 ## ۱. هدف و سناریوی کاربر
 
@@ -99,7 +99,7 @@ Existing OpenCode provider and tool permissions
 
 ### ۴.۱ استقلال از Provider و پذیرش اتصال به Sub2API Plus
 
-هستهٔ Scheduler مستقل از Provider است و بدون Sub2API Plus هم قابل اجراست؛ نباید provider یا مدل Session را تغییر دهد. برای اکوسیستم هدف کاربر، آزمون پذیرش عملیاتی باید با Gateway پروژهٔ [Sub2API Plus (Adiuse/sub2api-)](https://github.com/Adiuse/sub2api-) یکپارچه باشد. مرجع قرارداد Browser Agent Tool Calling: [PR #5 در مخزن Sub2API Plus](https://github.com/Adiuse/sub2api-/pull/5) و سند docs/OPENCODE_BROWSER_AGENT_TOOL_CALLING_FA.md. این وابستگی در حال توسعه و نیازمند آزمون زنده است؛ وجود سند به معنای آماده بودن Gateway یا اتصال عملیاتی نیست.
+هستهٔ Scheduler مستقل از Provider است و بدون Sub2API Plus هم قابل اجراست؛ نباید Provider یا حساب Session را تغییر دهد؛ تنظیم مدل/Agent/Variant در همان Provider فقط با درخواست صریح کاربر و سیاست بخش ۱۳ مجاز است. پیش‌فرض حفظ تنظیمات فعلی است. برای اکوسیستم هدف کاربر، آزمون پذیرش عملیاتی باید با Gateway پروژهٔ [Sub2API Plus (Adiuse/sub2api-)](https://github.com/Adiuse/sub2api-) یکپارچه باشد. مرجع قرارداد Browser Agent Tool Calling: [PR #5 در مخزن Sub2API Plus](https://github.com/Adiuse/sub2api-/pull/5) و سند docs/OPENCODE_BROWSER_AGENT_TOOL_CALLING_FA.md. این وابستگی در حال توسعه و نیازمند آزمون زنده است؛ وجود سند به معنای آماده بودن Gateway یا اتصال عملیاتی نیست.
 
 ~~~text
 OpenCode Session Scheduler (per account)
@@ -139,7 +139,7 @@ ChatGPT
 - هیچ دسترسی یا dispatch بین حساب‌ها، fallback OAuth، ورود به حساب دیگر یا جابه‌جایی credential مجاز نیست.
 - اگر Session از پروژهٔ خودش حذف شده یا مالکیت آن قابل تأیید نیست، تحویل مسدود شود، نه اینکه Session جدید ساخته شود.
 - عملیات Scheduler به خودی خود یک Job قبول‌شده در Bridge نیست؛ وضعیت تحویل با موفقیت اجرای وظیفه یا Evidence-Based Acceptance متفاوت است.
-- اجرای ابزارها، مجوزها، sandbox، Manager/Subagentها و سیاست‌های Provider در OpenCode باقی می‌مانند. Scheduler فقط یک پیام را در محدودهٔ مجاز تحویل می‌دهد.
+- اجرای ابزارها، مجوزها، sandbox، Manager/Subagentها و سیاست‌های Provider در OpenCode باقی می‌مانند. Scheduler پیام را در محدودهٔ مجاز تحویل می‌دهد و فقط در صورت انتخاب صریح کاربر، تنظیمات اجرایی مجاز همان Session را طبق بخش ۱۳ بررسی/اعمال می‌کند؛ مجوز ابزار یا Provider را تغییر نمی‌دهد.
 - این ماژول جایگزین Dot، MCP Bridge یا Manager نیست و به اتصال اثبات‌نشدهٔ Dot وابسته نیست.
 
 ## ۶. قرارداد دادهٔ پیشنهادی
@@ -179,7 +179,7 @@ ChatGPT
 ۶. اگر زمان‌بندی تکرارشونده باشد، موعد مستقل بعدی مطابق تقویم تعریف‌شده تولید می‌شود. موعدهای قبلی با تغییر recurrence مخدوش نمی‌شوند.
 ۷. با pause/cancel، موعدهای ارسال‌نشده متوقف می‌شوند. پیام تحویل‌شده قابل پس‌گرفتن نیست و توقف Scheduler نباید به طور خودکار Session در حال اجرا را interrupt کند.
 
-وضعیت‌های پیشنهادی: scheduled، queued_busy، blocked_usage_limit، blocked_authentication، blocked_destination، blocked_unavailable، checking، dispatching، delivered، delivery_unknown، failed، missed، cancelled.
+وضعیت‌های پیشنهادی: scheduled، queued_busy، blocked_usage_limit، blocked_authentication، blocked_destination، blocked_unavailable، blocked_configuration، checking، configuring، dispatching، delivered، delivery_unknown، failed، missed، cancelled.
 
 اگر چند موعد برای یک Session آماده باشند، صف با ترتیب زمان موعد و tie-break پایدار مدیریت شود. قفل داخلی Scheduler هم‌زمانی Scheduler را کنترل می‌کند؛ برای جلوگیری از race با کاربر یا Bridge نیز باید API واقعی و رفتار busy/race سرور تست شود. اجرای parallel در Sessionهای متفاوت فقط در سقف مجاز همان حساب صورت گیرد.
 
@@ -246,4 +246,45 @@ ChatGPT
 
 تصمیم‌های افزوده‌شده دربارهٔ SQLite، systemd، حالت delivery_unknown و سیاست missed/catch-up پیشنهادهای اجرایی برای جلوگیری از ازدست‌رفتن یا ارسال تکراری‌اند؛ جزئیات نهایی باید بعد از بررسی API و نسخهٔ OpenCode تثبیت شوند. در این PR Scheduler مستقل، سرویس SQLite و systemd پیشنهادی، رابط companion و ورودی افزونهٔ GUI پیاده شده‌اند. تست‌ها از نتیجهٔ زندهٔ OpenCode Desktop و Sub2API Plus متمایزند؛ تا اجرای آزمون زنده هیچ تضمین موفقیت عملیاتی ادعا نمی‌شود.
 
-**به‌روزرسانی ممیزی:** schema v2، تفکیک checking/dispatching، بازبینی اتمیک revision، شناسهٔ سازگار با SDK و حفظ شناسهٔ v1، بازیابی محافظه‌کارانه، صف منصفانه و سقف‌های قابل تنظیم، و ثبت نتیجهٔ Provider در کنار تحویل OpenCode پیاده شده‌اند. وضعیت‌های اجرای مدل مستقل از status تحویل هستند. جزئیات و آزمون‌های لازم در ماتریس ممیزی آمده‌اند.
+**به‌روزرسانی ممیزی اولیه:** schema v2، تفکیک checking/dispatching، بازبینی اتمیک revision، شناسهٔ سازگار با SDK و حفظ شناسهٔ v1، بازیابی محافظه‌کارانه، صف منصفانه و سقف‌های قابل تنظیم، و ثبت نتیجهٔ Provider در کنار تحویل OpenCode پیاده شده‌اند. وضعیت‌های اجرای مدل مستقل از status تحویل هستند. جزئیات و آزمون‌های لازم در ماتریس ممیزی آمده‌اند.
+
+## ۱۳. توسعه چند حساب و تنظیمات اجرا
+
+### ۱۳.۱. داشبورد مرکزی، با سرویس مستقل برای هر حساب
+
+هدف: در یک داشبورد واقعی، کاربر بتواند تعداد دلخواه حساب‌های OpenCode را به‌صورت مجاز متصل کند؛ هر حساب چندین Session و برای هر Session هر تعداد تعریف زمان‌بندی مستقل داشته باشد. نمونهٔ سه حساب و ۳ یا ۴ Session در هر حساب صرفاً نمونه است، نه سقف. نمای کلی زمان‌بندی‌های حساب‌های متصل، انتخاب حساب برای ایجاد/ویرایش، و پیش‌نویس و تاریخچهٔ جداگانه لازم‌اند. انتقال تعریف بین حساب‌ها به‌صورت خودکار ممنوع است.
+
+~~~text
+OpenCode GUI launcher / local multi-account portal (static UI only)
+  ├─ explicit pairing / account A authorization -> Scheduler A -> DB A -> OpenCode A
+  ├─ explicit pairing / account B authorization -> Scheduler B -> DB B -> OpenCode B
+  └─ explicit pairing / account C authorization -> Scheduler C -> DB C -> OpenCode C
+~~~
+
+- همان معماری PR #1: یک Linux user، OpenCode server و account.json و store مستقل برای هر حساب. حساب جدید از طریق معرفی شناسه و پورت واقعی سرویس مستقل خود اضافه می‌شود. یک سرور مشترک با چند هویت Provider بدون مرز جداگانه، به‌عنوان جداسازی معتبر حساب‌ها پذیرفته نمی‌شود.
+- portal روی loopback و پورت جداگانه است و موتور اجرا، DB، پروکسی اعتبارنامه یا backend مشترک ندارد. هر سرویس به‌طور opt-in فقط Origin دقیق portal را می‌پذیرد. کاربر ابتدا در داشبورد محلی مالک حساب وارد شده، کد یک‌بارمصرف ۵ دقیقه‌ای می‌گیرد؛ portal توکن دائمی را نمی‌پذیرد. grant تصادفی ۸ ساعته فقط در حافظهٔ صفحه نگهداری و در logout/لغو دسترسی/ری‌استارت سرویس باطل می‌شود. ارسال cookie در ارتباط portal ممنوع است. اطلاعات مالک حساب قبل از ارسال کد و در پاسخ‌ها تطبیق داده می‌شود. اعتبارنامهٔ OpenCode، ChatGPT و Gateway منتقل نمی‌شوند.
+- یک نمای کلی فقط metadata زمان‌بندی‌ها را نشان می‌دهد؛ مدیریت کامل از طریق انتخاب حساب صاحب تعریف است. جابه‌جایی حساب در حین عملیات async UI ممنوع است؛ پیش‌نویس‌ها جدا هستند. خروج از یک حساب یا بستن portal وظایف background را متوقف نمی‌کند. بارگذاری مجدد صفحه نیازمند اتصال دوباره است. مالک حساب می‌تواند همهٔ grantهای portal را از داشبورد محلی لغو کند.
+- این اعتماد محدود به origin محلی و فرایند معتبر است؛ جعل سرویس loopback به‌وسیلهٔ فرایند مخرب محلی خارج از تضمین CORS است. سرویس‌ها نباید عمومی یا proxy شوند.
+
+### ۱۳.۲. قرارداد انتخاب برای هر Schedule و Occurrence
+
+- `selection = null` یا نبود آن: رفتار قدیمی، مدل و Agent جاری Session.
+- `selection = {agent, model: {providerID,id,variant?}, policy}`: Agent یا مدل می‌تواند null باشد؛ مدل فقط از Provider جاری همان Session، بدون fallback. Agent از primary/all غیرمخفی واقعی، مدل از مدل‌های chat فعال در scope و Variant از گزینه‌های گزارش‌شدهٔ همان مدل. نام نمایشی برای هویت استفاده نمی‌شود؛ API باید ID واقعی را بپذیرد. گزینهٔ پیش‌فرض مدل یعنی variant صریح وجود ندارد؛ برای انتخاب صرف سطح استدلال، ابتدا مدل فعلی را صریحاً انتخاب کنید.
+- `policy: match` پیش‌فرض امن انتخاب صریح: فقط در صورت انطباق، بدون mutation. `policy: apply` اجازهٔ صریح اعمال در موعد و فقط پس از اثبات حالت آزاد؛ تنظیم باقی‌ماندهٔ Session بعد از ارسال خودکار rollback نمی‌شود. مجوزهای Build/Plan/ابزار از OpenCode می‌آیند؛ Scheduler هیچ مجوز یا Agent جدیدی ایجاد نمی‌کند.
+- فهرست catalog از SDK 2.5.1 `agent.list` / `model.list` با directory احراز شده؛ `session.switchAgent` / `session.switchModel` با `model.variant`. Provider و حساب پیش از ارسال مجدداً بررسی می‌شوند. تغییر ناخواسته یا default Agent در Provider دیگری مسدود می‌شود و هیچ prompt در Provider نامعتبر به‌صورت آگاهانه فرستاده نمی‌شود. تغییر جانبی اعلام‌شدهٔ Agent در همان Provider فقط در صورت مشاهدهٔ دقیق و بدون فعالیت مداخله‌گر پذیرفته می‌شود. پذیرش اثر variant در Sub2API Plus باید زنده اثبات شود.
+- schema v3: مهاجرت v1/v2 بدون تغییر occurrence/request ID. snapshot انتخاب با وقوع موعد، پیکربندی هدف تأییدشده، پیکربندی مشاهده‌شده در اولین پاسخ assistant منتسب، اختلاف/نیاز بازبینی مستقل، timestamp و رویدادهای durable پیکربندی. تاریخچهٔ آخرین ۲۰ رویداد را نشان می‌دهد؛ DB رویدادها را نگه می‌دارد. هیچ raw secret یا خطای خام در این رویدادها ثبت نمی‌شود.
+
+### ۱۳.۳. قفل و جلوگیری از تداخل
+
+۱. claim اتمیک و FIFO Session مانند قبل؛ اگر موعد پیشین مرتبط با انتخاب تنظیمات هنوز اجرای مشاهده‌نشده دارد، موعد بعدی همان Session حق تغییر تنظیمات یا ارسال ندارد. Sessionهای دیگر طبق سقف موازی حساب مستقل‌اند.
+۲. preflight: scope، busy/active، inbox، آخرین شناسهٔ پیام، agent/model و timestamp فعالیت. catalog و سیاست را اعتبارسنجی کن و بعد از بازهٔ آرام configurable (پیش‌فرض ۱ ثانیه) دوباره snapshot بگیر.
+۳. قبل از هر mutation، claim پیکربندی `configuring` و هدف را پایدار ثبت کن. قبل از هر API switch، revision/enable/delete، توقف سرویس، محدودیت مصرف و snapshot Session را بررسی کن؛ درخواست switch و نتیجهٔ مشاهده‌شده را در رویداد جدا ثبت کن. بعد از هر switch، Agent/مدل مورد انتظار، inbox، busy، آخرین پیام و timestamps فعالیت دوباره بررسی شوند.
+۴. هر اختلاف/خطای مبهم، توقف یا ویرایش در جریان پیکربندی، مقصد حذف‌شده یا crash در configuring به `blocked_configuration` نیازمند بازبینی تبدیل می‌شود. ارسال یا ادامهٔ mutation کور ممنوع؛ حتی با حذف برنامه، hold مربوط به Session تا لغو صریح یا بازبینی محفوظ می‌ماند. تغییرات انجام‌شده را به‌صورت خودکار برنگردان؛ ممکن است کاربر در فاصلهٔ زمانی وارد Session شده باشد.
+۵. پس از تأیید نهایی، promote اتمیک revision و request ID سپس ارسال `delivery: queue`. وقوع تحویل و موفقیت مدل همچنان جداست. مشاهدهٔ اختلاف Agent/مدل/Variant واقعی یا نتیجهٔ غیرقابل‌اثبات، پیام را دوباره نمی‌فرستد و موعدهای بعدی همان Session را تا بازبینی کاربر مسدود می‌کند.
+۶. ضمانت اتمیک فقط برای صف درون Scheduler است. SDK 2.5.1 در prompt پارامتر Agent/model/variant یا compare-and-swap ندارد. سه فراخوانی جداگانهٔ switchAgent، switchModel و prompt حتی با چند fence دارای یک پنجرهٔ race خارجی‌اند؛ هیچ ادعای قفل سراسری User/Bridge یا عدم تداخل مطلق نداریم. برای تضمین اتمیک واقعی، endpoint شرطی/lease در OpenCode Server و پذیرش زنده لازم است. سیاست match-only در حالت‌هایی که تغییر تنظیمات مشترک نامطلوب است توصیه می‌شود.
+
+### ۱۳.۴. پذیرش این توسعه
+
+- حداقل سه سرویس mock مستقل با project/session ID یکسان: تنها سرویس انتخاب‌شده schedule را بپذیرد؛ grant اشتباه، Origin غیرمجاز، کد استفاده‌شده، کد منقضی و spoof account رد شوند. portal بدون proxy است و account owner امکان revocation مستقل دارد.
+- تست‌های catalog واقعی قرارداد SDK، mode match/apply، variant غیرمجاز، Provider دیگر، Agent پیش‌فرض ناخواسته، busy/inbox، فعالیت کاربر در میان switch، pause/delete، restart در configuring، retry دستی، FIFO، observed execution mismatch و schema migration.
+- پذیرش زنده: سه حساب واقعی، چند Session هرکدام، portal باز و بسته، Agent/Variant قابل مشاهده، کاربر هم‌زمان در OpenCode واقعی و Gateway account-bound با trace غیرحساس. تا آن زمان پیاده‌سازی محلی و تست خودکار مجزا از پذیرش عملیاتی گزارش شود.
